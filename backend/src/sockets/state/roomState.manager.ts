@@ -1,4 +1,4 @@
-import type { PeerUser, WaitingPeer, ChatMessage, RoomMeta } from "../types/socket.types.ts";
+import type { PeerUser, WaitingPeer, ChatMessage, RoomMeta, RoomTimerState } from "../types/socket.types.ts";
 
 // In-memory state manager for live room peer connections, media, knock queue, and chat
 class RoomStateManager {
@@ -13,6 +13,9 @@ class RoomStateManager {
 
   // Ephemeral room chat history: canonicalRoomId -> ChatMessage[] (kept up to 100 per room)
   private chatHistories: Map<string, ChatMessage[]> = new Map();
+
+  // In-memory shared Pomodoro timers: canonicalRoomId -> RoomTimerState
+  private roomTimers: Map<string, RoomTimerState> = new Map();
 
   // In-memory real-time canvas state per room: canonicalRoomId -> elements array
   private canvasScenes: Map<string, unknown[]> = new Map();
@@ -146,12 +149,16 @@ class RoomStateManager {
     this.waitingRooms.delete(cleanKey.toUpperCase());
     this.rooms.delete(canonicalKey);
     this.waitingRooms.delete(canonicalKey);
+    this.roomTimers.delete(canonicalKey);
+    this.roomTimers.delete(cleanKey);
+    this.roomTimers.delete(cleanKey.toUpperCase());
 
     if (meta?.roomCode) {
       this.rooms.delete(meta.roomCode);
       this.rooms.delete(meta.roomCode.toUpperCase());
       this.waitingRooms.delete(meta.roomCode);
       this.waitingRooms.delete(meta.roomCode.toUpperCase());
+      this.roomTimers.delete(meta.roomCode.toUpperCase());
     }
   }
 
@@ -460,6 +467,35 @@ class RoomStateManager {
       }
     }
     return false;
+  }
+
+  // Get room shared Pomodoro timer state
+  public getRoomTimer(roomId: string): RoomTimerState | undefined {
+    if (!roomId) return undefined;
+    const canonicalKey = this.getCanonicalKey(roomId);
+    return this.roomTimers.get(canonicalKey);
+  }
+
+  // Set or update room shared Pomodoro timer state
+  public setRoomTimer(roomId: string, timer: RoomTimerState): void {
+    if (!roomId) return;
+    const canonicalKey = this.getCanonicalKey(roomId);
+    this.roomTimers.set(canonicalKey, timer);
+    const meta = this.getRoomMeta(roomId);
+    if (meta?.roomCode) {
+      this.roomTimers.set(meta.roomCode.toUpperCase(), timer);
+    }
+  }
+
+  // Clear room shared Pomodoro timer
+  public clearRoomTimer(roomId: string): void {
+    if (!roomId) return;
+    const canonicalKey = this.getCanonicalKey(roomId);
+    this.roomTimers.delete(canonicalKey);
+    const meta = this.getRoomMeta(roomId);
+    if (meta?.roomCode) {
+      this.roomTimers.delete(meta.roomCode.toUpperCase());
+    }
   }
 }
 

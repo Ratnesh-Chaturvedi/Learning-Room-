@@ -64,7 +64,12 @@ export class AuthService {
       };
     }
 
-    const accessToken = generateAccessToken({ userId: user.id, email: user.email });
+    const accessToken = generateAccessToken({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      avatar: user.avatar,
+    });
     const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
 
     return { user, accessToken, refreshToken };
@@ -223,7 +228,12 @@ export class AuthService {
       };
     }
 
-    const accessToken = generateAccessToken({ userId: user.id, email: user.email });
+    const accessToken = generateAccessToken({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      avatar: user.avatar,
+    });
     const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
 
     return { user, accessToken, refreshToken };

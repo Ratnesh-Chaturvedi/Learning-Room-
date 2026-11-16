@@ -25,7 +25,6 @@ const envSchema = z.object({
 
   // Database (PostgreSQL / Neon)
   DATABASE_URL: z.string().default(""),
-  DIRECT_URL: z.string().optional(),
 
   // JWT / Security
   JWT_SECRET: z.string().default("learning-room-jwt-secret-production-fallback"),

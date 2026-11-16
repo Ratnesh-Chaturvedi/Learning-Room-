@@ -150,3 +150,43 @@ export interface MutePeerPayload {
 export interface MuteAllPayload {
   roomId: string;
 }
+
+/**
+ * Live Room Shared Pomodoro Timer State
+ */
+export type TimerMode = "focus" | "break";
+
+export interface RoomTimerState {
+  roomId: string;
+  mode: TimerMode;
+  durationMinutes: number;
+  endsAt: number | null; // Millisecond timestamp when running, or null when paused/stopped
+  remainingSeconds: number; // Remaining time in seconds when paused or stopped
+  isRunning: boolean;
+  startedBy?: {
+    userId: string;
+    name: string;
+  };
+  lastUpdatedAt: string;
+}
+
+export interface StartTimerPayload {
+  roomId: string;
+  durationMinutes?: number;
+  mode?: TimerMode;
+}
+
+export interface PauseTimerPayload {
+  roomId: string;
+}
+
+export interface ResumeTimerPayload {
+  roomId: string;
+}
+
+export interface ResetTimerPayload {
+  roomId: string;
+  durationMinutes?: number;
+  mode?: TimerMode;
+}
+

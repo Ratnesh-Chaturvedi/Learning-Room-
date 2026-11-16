@@ -158,7 +158,6 @@ CLIENT_URL=http://localhost:3000
 
 # Neon PostgreSQL Database
 DATABASE_URL="postgresql://<user>:<password>@<neon-host>/neondb?sslmode=require"
-DIRECT_URL="postgresql://<user>:<password>@<neon-host-unpooled>/neondb?sslmode=require"
 
 # JWT Secrets
 JWT_SECRET=supersecretjwtkey12345

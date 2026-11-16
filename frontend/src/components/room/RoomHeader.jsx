@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useRoom } from '../../context/RoomContext';
 import { useTheme } from '../../context/ThemeContext';
 import { learningRoomLogo } from '../../assets';
+import RoomPomodoro from './RoomPomodoro';
 
 // Room top header with meeting controls and navigation
 export default function RoomHeader(props = {}) {
@@ -114,21 +115,26 @@ export default function RoomHeader(props = {}) {
           </div>
         </div>
 
-        {/* Center: Connected Collaborators (Desktop & Laptop) */}
-        <div className="hidden lg:flex items-center gap-2.5 shrink-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-xs font-semibold shadow-2xs">
-            <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-            <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">
-              {isSocketConnected ? 'Live' : 'Connecting'}
-            </span>
-          </div>
+        {/* Center: Synchronized Pomodoro Timer + Collaborators */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {/* Synchronized Room Pomodoro Timer Pill */}
+          <RoomPomodoro isHost={isHost} />
 
-          {/* Real Dynamic Collaborator Avatars (Click to open Members roster) */}
-          <div
-            onClick={() => setIsMembersOpen?.((prev) => !prev)}
-            className="flex items-center -space-x-1.5 cursor-pointer hover:opacity-85 transition-opacity"
-            title={`Click to view all ${totalConnected} room members and moderation controls`}
-          >
+          {/* Connected Collaborators (Desktop & Laptop) */}
+          <div className="hidden lg:flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-xs font-semibold shadow-2xs">
+              <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+              <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+                {isSocketConnected ? 'Live' : 'Connecting'}
+              </span>
+            </div>
+
+            {/* Real Dynamic Collaborator Avatars (Click to open Members roster) */}
+            <div
+              onClick={() => setIsMembersOpen?.((prev) => !prev)}
+              className="flex items-center -space-x-1.5 cursor-pointer hover:opacity-85 transition-opacity"
+              title={`Click to view all ${totalConnected} room members and moderation controls`}
+            >
             {/* Current User */}
             {currentUser?.avatar ? (
               <img
@@ -174,6 +180,7 @@ export default function RoomHeader(props = {}) {
             )}
           </div>
         </div>
+      </div>
 
         {/* Right Section: Mobile pills + Desktop full controls */}
         <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">

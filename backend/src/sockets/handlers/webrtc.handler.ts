@@ -358,6 +358,12 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const chatHistory = roomStateManager.getChatHistory(canonicalId);
     socket.emit("chat:history", chatHistory);
 
+    // Deliver active shared Pomodoro timer state if exists
+    const currentTimer = roomStateManager.getRoomTimer(canonicalId);
+    if (currentTimer) {
+      socket.emit("timer:sync", currentTimer);
+    }
+
     console.log(`[WebRTC] Peer ${peer.name} (${socket.id}) admitted to room ${canonicalCode} (${canonicalId}). Total: ${existingPeers.length + 1}`);
   });
 
@@ -425,6 +431,12 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     // Deliver chat history to newly admitted peer
     const chatHistory = roomStateManager.getChatHistory(canonicalId);
     targetSocket.emit("chat:history", chatHistory);
+
+    // Deliver active shared Pomodoro timer state if exists
+    const currentTimer = roomStateManager.getRoomTimer(canonicalId);
+    if (currentTimer) {
+      targetSocket.emit("timer:sync", currentTimer);
+    }
 
     // Broadcast new peer to all existing peers across channels
     targetSocket.to(targetRooms).emit("webrtc:peer-joined", peer);

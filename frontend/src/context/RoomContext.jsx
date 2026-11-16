@@ -131,6 +131,17 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   const [isHandRaised, setIsHandRaised] = useState(false);
   const [activeCallTime] = useState(0);
 
+  // Live Room Shared Pomodoro Timer State
+  const [roomTimer, setRoomTimer] = useState({
+    mode: 'focus',
+    durationMinutes: 25,
+    endsAt: null,
+    remainingSeconds: 25 * 60,
+    isRunning: false,
+    startedBy: null,
+    lastUpdatedAt: null,
+  });
+
   // Room Termination State
   const [isRoomTerminated, setIsRoomTerminated] = useState(false);
   const [terminationInfo, setTerminationInfo] = useState(null);
@@ -441,6 +452,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
           isVideoOff: !isVideoOnRef.current,
         },
       });
+      socket.emit('timer:get-state', { roomId });
     };
 
     // If socket is already connected, emit immediately; otherwise wait for connect event
@@ -713,6 +725,14 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       navigate('/dashboard');
     };
 
+    // Shared Pomodoro timer synchronization
+    const handleTimerSync = (timerState) => {
+      if (timerState && typeof timerState === 'object') {
+        setRoomTimer(timerState);
+      }
+    };
+
+    socket.on('timer:sync', handleTimerSync);
     socket.on('room:not-found', handleRoomNotFound);
     socket.on('room:meta', handleRoomMeta);
     socket.on('room:kick-success', handleKickSuccess);
@@ -761,6 +781,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       socket.off('chat:new-message', handleNewMessage);
       socket.off('chat:emoji-reaction', handleEmojiReaction);
       socket.off('chat:reaction', handleEmojiReaction);
+      socket.off('timer:sync', handleTimerSync);
       socket.off('room:terminated', handleRoomTerminated);
       socket.off('room:kicked', handleKicked);
       socket.off('room:error', handleRoomError);
@@ -979,6 +1000,33 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     roomApi.endRoom(targetId).catch(() => {});
   }, [roomDetails?.roomCode, roomDetails?.id, roomId, socket]);
 
+  // Shared Room Pomodoro Timer Controls
+  const handleStartTimer = useCallback(
+    (durationMinutes = 25, mode = 'focus') => {
+      if (!socket || !roomId) return;
+      socket.emit('timer:start', { roomId, durationMinutes, mode });
+    },
+    [socket, roomId]
+  );
+
+  const handlePauseTimer = useCallback(() => {
+    if (!socket || !roomId) return;
+    socket.emit('timer:pause', { roomId });
+  }, [socket, roomId]);
+
+  const handleResumeTimer = useCallback(() => {
+    if (!socket || !roomId) return;
+    socket.emit('timer:resume', { roomId });
+  }, [socket, roomId]);
+
+  const handleResetTimer = useCallback(
+    (durationMinutes = 25, mode = 'focus') => {
+      if (!socket || !roomId) return;
+      socket.emit('timer:reset', { roomId, durationMinutes, mode });
+    },
+    [socket, roomId]
+  );
+
   const value = useMemo(
     () => ({
       roomId,
@@ -1052,6 +1100,12 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       handleSendChatMessage,
       floatingReactions,
       triggerReaction,
+      // Shared Pomodoro Timer
+      roomTimer,
+      handleStartTimer,
+      handlePauseTimer,
+      handleResumeTimer,
+      handleResetTimer,
       // Theming & Navigation
       roomTheme,
       handleToggleRoomTheme,
@@ -1112,6 +1166,11 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       handleSendChatMessage,
       floatingReactions,
       triggerReaction,
+      roomTimer,
+      handleStartTimer,
+      handlePauseTimer,
+      handleResumeTimer,
+      handleResetTimer,
       roomTheme,
       handleToggleRoomTheme,
       handleLeaveRoom,
