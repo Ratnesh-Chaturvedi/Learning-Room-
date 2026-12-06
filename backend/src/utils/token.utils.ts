@@ -4,6 +4,8 @@ import { env } from "../config/env.ts";
 export interface TokenPayload {
   userId: string;
   email: string;
+  name?: string;
+  avatar?: string | null;
 }
 
 export const generateAccessToken = (payload: TokenPayload): string => {

@@ -2,6 +2,7 @@ import prisma from "../config/db.ts";
 import { ApiError } from "../utils/apiError.ts";
 import { RoomStatus, type Prisma } from "@prisma/client";
 import { CloudinaryService } from "./cloudinary.service.ts";
+import { RoomService } from "./room.service.ts";
 
 export class UserService {
   // Get user profile details and activity statistics
@@ -215,7 +216,7 @@ export class UserService {
           break;
       }
 
-      return await prisma.room.findMany({
+      const userRooms = await prisma.room.findMany({
         where,
         orderBy,
         include: {
@@ -223,6 +224,7 @@ export class UserService {
           participants: { select: { id: true, name: true, email: true, avatar: true } },
         },
       });
+      return userRooms.map((r) => RoomService.enrichRoomWithCounts(r));
     } catch {
       return [];
     }

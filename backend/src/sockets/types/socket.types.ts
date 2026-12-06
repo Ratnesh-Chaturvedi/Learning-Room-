@@ -42,6 +42,7 @@ export interface PeerUser {
   isVideoOff: boolean;
   isHandRaised: boolean;
   isScreenSharing?: boolean;
+  deskStatus?: string;
   joinedAt: string;
 }
 
@@ -71,6 +72,7 @@ export interface JoinRoomPayload {
   initialMediaState?: {
     isAudioMuted?: boolean;
     isVideoOff?: boolean;
+    deskStatus?: string;
   };
 }
 
@@ -150,3 +152,115 @@ export interface MutePeerPayload {
 export interface MuteAllPayload {
   roomId: string;
 }
+
+/**
+ * Live Room Shared Pomodoro Timer State
+ */
+export type TimerMode = "focus" | "break";
+
+export interface RoomTimerState {
+  roomId: string;
+  mode: TimerMode;
+  durationMinutes: number;
+  endsAt: number | null; // Millisecond timestamp when running, or null when paused/stopped
+  remainingSeconds: number; // Remaining time in seconds when paused or stopped
+  isRunning: boolean;
+  startedBy?: {
+    userId: string;
+    name: string;
+  };
+  lastUpdatedAt: string;
+}
+
+export interface StartTimerPayload {
+  roomId: string;
+  durationMinutes?: number;
+  mode?: TimerMode;
+}
+
+export interface PauseTimerPayload {
+  roomId: string;
+}
+
+export interface ResumeTimerPayload {
+  roomId: string;
+}
+
+export interface ResetTimerPayload {
+  roomId: string;
+  durationMinutes?: number;
+  mode?: TimerMode;
+}
+
+/**
+ * Tool 2: Dedicated Doubt Board
+ */
+export type DoubtStatus = "pending" | "resolved";
+
+export interface DoubtItem {
+  id: string;
+  roomId: string;
+  text: string;
+  status: DoubtStatus;
+  author: {
+    id: string;
+    name: string;
+    avatar?: string;
+  };
+  createdAt: string;
+  resolvedAt?: string | null;
+  resolvedBy?: {
+    id: string;
+    name: string;
+  } | null;
+}
+
+export interface AddDoubtPayload {
+  roomId: string;
+  text: string;
+}
+
+export interface ResolveDoubtPayload {
+  roomId: string;
+  doubtId: string;
+}
+
+export interface DeleteDoubtPayload {
+  roomId: string;
+  doubtId: string;
+}
+
+/**
+ * Tool 3: Desk Status & Activity Badges
+ */
+export interface DeskStatusUpdatePayload {
+  roomId: string;
+  status: string;
+}
+
+/**
+ * Tool 4: Goal Celebrations & Live High-Fives
+ */
+export interface GoalCompletedPayload {
+  roomId: string;
+  goalId?: string;
+  goalTitle: string;
+}
+
+export interface GoalHighFivePayload {
+  roomId: string;
+  celebrationId: string;
+}
+
+/**
+ * Room session attendance record (preserved after room termination)
+ */
+export interface RoomAttendee {
+  userId: string;
+  name: string;
+  avatar?: string;
+  joinedAt: string;
+  isHost?: boolean;
+}
+
+

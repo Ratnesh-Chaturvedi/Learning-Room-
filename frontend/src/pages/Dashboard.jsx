@@ -407,12 +407,14 @@ export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle 
       </div>
 
       {/* Persistent Room Creation/Joining Modal */}
-      <RoomModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        mode={modalMode}
-        initialCode={activeRoomCode}
-      />
+      {isModalOpen && (
+        <RoomModal
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          mode={modalMode}
+          initialCode={activeRoomCode}
+        />
+      )}
     </div>
   );
 }

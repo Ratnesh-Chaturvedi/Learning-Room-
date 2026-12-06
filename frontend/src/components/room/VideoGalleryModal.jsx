@@ -39,34 +39,70 @@ function PeerVideoTile({
     };
   }, [stream]);
 
+  const [isPlaying, setIsPlaying] = useState(false);
+
   // Video playback effect: whenever stream or video state changes, ensure srcObject and play
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
 
+    const handlePlaying = () => setIsPlaying(true);
+    const handleEmptied = () => setIsPlaying(false);
+    videoEl.addEventListener('playing', handlePlaying);
+    videoEl.addEventListener('emptied', handleEmptied);
+
     if (stream) {
       if (videoEl.srcObject !== stream) {
         videoEl.srcObject = stream;
       }
-      const playPromise = videoEl.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(() => {
-          // Handled silently; autoplay will resume on interaction/stream update
-        });
-      }
+      const tryPlay = () => {
+        if (videoEl.videoWidth > 0) {
+          setIsPlaying(true);
+        }
+        const playPromise = videoEl.play();
+        if (playPromise !== undefined) {
+          playPromise.catch(() => {
+            // Handled silently; autoplay will resume on metadata/unmute
+          });
+        }
+      };
+      tryPlay();
+      videoEl.addEventListener('loadedmetadata', tryPlay);
+      videoEl.addEventListener('loadeddata', tryPlay);
+      videoEl.addEventListener('resize', tryPlay);
+      return () => {
+        videoEl.removeEventListener('playing', handlePlaying);
+        videoEl.removeEventListener('emptied', handleEmptied);
+        videoEl.removeEventListener('loadedmetadata', tryPlay);
+        videoEl.removeEventListener('loadeddata', tryPlay);
+        videoEl.removeEventListener('resize', tryPlay);
+      };
     } else {
       videoEl.srcObject = null;
+      const t = setTimeout(() => setIsPlaying(false), 0);
+      return () => {
+        clearTimeout(t);
+        videoEl.removeEventListener('playing', handlePlaying);
+        videoEl.removeEventListener('emptied', handleEmptied);
+      };
     }
   }, [stream, isVideoOff, isScreenSharing, trackVersion]);
 
-  // A video track counts as displayable when it exists and is live
+  // A video track counts as displayable when it exists, is live, and (for remote screen) is unmuted or playing
   const hasLiveVideoTrack = Boolean(
     stream &&
       stream.getVideoTracks().length > 0 &&
       stream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live')
   );
+  const hasUnmutedVideoTrack = Boolean(
+    stream &&
+      stream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live' && (!t.muted || isLocal || isPlaying))
+  );
 
-  const showVideo = isScreenSharing || (!isVideoOff && hasLiveVideoTrack);
+  const showVideo = isScreenSharing
+    ? hasLiveVideoTrack
+    : !isVideoOff && hasLiveVideoTrack;
+  const showScreenConnectingOverlay = isScreenSharing && !hasUnmutedVideoTrack;
 
   return (
     <div
@@ -101,21 +137,32 @@ function PeerVideoTile({
         </div>
       )}
 
-      {/* Avatar Fallback when camera is off */}
-      {!showVideo && (
-        <div className="flex flex-col items-center justify-center p-3 text-center select-none">
-          <div className="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-full overflow-hidden ring-2 ring-[#543FE3]/50 bg-[#242633] flex items-center justify-center shadow-lg mb-1.5 sm:mb-2">
-            {peer?.avatar ? (
-              <img src={peer.avatar} alt={peer?.name} className="w-full h-full object-cover" />
-            ) : (
-              <span className="font-heading font-extrabold text-base xs:text-lg sm:text-2xl text-white">
-                {(peer?.name || 'U').charAt(0).toUpperCase()}
+      {/* Fallback when camera is off or screen stream is still connecting */}
+      {(!showVideo || showScreenConnectingOverlay) && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center select-none bg-[#16181F]/85 pointer-events-none">
+          {isScreenSharing ? (
+            <>
+              <div className="w-10 h-10 rounded-full border-2 border-blue-500 border-t-transparent animate-spin mb-2.5" />
+              <span className="text-xs font-semibold text-gray-300">
+                Connecting shared screen...
               </span>
-            )}
-          </div>
-          <span className="text-[10px] sm:text-[11px] font-semibold text-gray-400 bg-black/50 px-2 sm:px-2.5 py-0.5 rounded-full backdrop-blur-xs">
-            Camera Off
-          </span>
+            </>
+          ) : (
+            <>
+              <div className="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-full overflow-hidden ring-2 ring-[#543FE3]/50 bg-[#242633] flex items-center justify-center shadow-lg mb-1.5 sm:mb-2">
+                {peer?.avatar ? (
+                  <img src={peer.avatar} alt={peer?.name} className="w-full h-full object-cover" />
+                ) : (
+                  <span className="font-heading font-extrabold text-base xs:text-lg sm:text-2xl text-white">
+                    {(peer?.name || 'U').charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] sm:text-[11px] font-semibold text-gray-400 bg-black/50 px-2 sm:px-2.5 py-0.5 rounded-full backdrop-blur-xs">
+                Camera Off
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -208,7 +255,7 @@ export default function VideoGalleryModal(props = {}) {
     ? {
         isLocal: false,
         peer: remoteScreenSharer,
-        stream: remoteScreenStreams[remoteScreenSharer.socketId] || remoteStreams[remoteScreenSharer.socketId],
+        stream: remoteScreenStreams[remoteScreenSharer.socketId] || null,
       }
     : null;
 

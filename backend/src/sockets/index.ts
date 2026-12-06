@@ -4,6 +4,10 @@ import { registerWebRtcHandlers } from "./handlers/webrtc.handler.ts";
 import { registerMediaHandlers } from "./handlers/media.handler.ts";
 import { registerChatHandlers } from "./handlers/chat.handler.ts";
 import { registerCanvasHandlers } from "./handlers/canvas.handler.ts";
+import { registerTimerHandlers } from "./handlers/timer.handler.ts";
+import { registerDoubtHandlers } from "./handlers/doubt.handler.ts";
+import { registerPresenceHandlers } from "./handlers/presence.handler.ts";
+import { registerGoalHandlers } from "./handlers/goal.handler.ts";
 import { roomStateManager } from "./state/roomState.manager.ts";
 import {
   setSocketServerInstance,
@@ -37,6 +41,10 @@ export const initSocketServer = (io: Server): void => {
     registerMediaHandlers(io, socket);
     registerChatHandlers(io, socket);
     registerCanvasHandlers(io, socket);
+    registerTimerHandlers(io, socket);
+    registerDoubtHandlers(io, socket);
+    registerPresenceHandlers(io, socket);
+    registerGoalHandlers(io, socket);
 
     // Global disconnect handling (network drop, tab close, navigation)
     socket.on("disconnect", (reason) => {

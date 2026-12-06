@@ -9,8 +9,10 @@ import {
 export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
   const [activeCategory, setActiveCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [rooms, setRooms] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [rooms, setRooms] = useState(
+    () => roomApi.peekSearchRooms({ limit: 12 })?.data?.rooms || []
+  );
+  const [isLoading, setIsLoading] = useState(() => !roomApi.peekSearchRooms({ limit: 12 }));
   const [errorMessage, setErrorMessage] = useState('');
 
   const categories = [
@@ -24,29 +26,39 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
     { key: 'CUSTOM', name: 'Custom Topics', icon: '⚡' },
   ];
 
-  // Fetch real rooms from backend API
+  // Fetch real rooms from backend API (cached immediately on revisit, debounced only while typing)
   useEffect(() => {
     let isMounted = true;
+    const params = { limit: 12 };
+    if (activeCategory !== 'ALL') {
+      params.category = activeCategory;
+    }
+    if (searchQuery.trim()) {
+      params.query = searchQuery.trim();
+    }
+
+    const cached = roomApi.peekSearchRooms(params);
+    const unsub = roomApi.subscribeSearchRooms(params, (res) => {
+      if (isMounted && res?.data?.rooms) {
+        setRooms(res.data.rooms);
+      }
+    });
+
     const fetchRooms = async () => {
-      setIsLoading(true);
+      if (!cached) {
+        setIsLoading(true);
+      } else {
+        setRooms(cached.data?.rooms || []);
+        setIsLoading(false);
+      }
       setErrorMessage('');
       try {
-        const params = {
-          limit: 12,
-        };
-        if (activeCategory !== 'ALL') {
-          params.category = activeCategory;
-        }
-        if (searchQuery.trim()) {
-          params.query = searchQuery.trim();
-        }
-
         const response = await roomApi.searchRooms(params);
         if (isMounted) {
           setRooms(response.data?.rooms || []);
         }
       } catch (_err) {
-        if (isMounted) {
+        if (isMounted && !cached) {
           setErrorMessage('Failed to load active rooms. Please check your connection.');
           setRooms([]);
         }
@@ -55,10 +67,12 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
       }
     };
 
-    const debounceTimer = setTimeout(fetchRooms, 300);
+    const delayMs = cached || !searchQuery.trim() ? 0 : 300;
+    const debounceTimer = setTimeout(fetchRooms, delayMs);
     return () => {
       isMounted = false;
       clearTimeout(debounceTimer);
+      unsub();
     };
   }, [activeCategory, searchQuery]);
 
@@ -203,7 +217,8 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
         ) : rooms.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {rooms.map((room) => {
-              const participantCount = room.participants?.length || 0;
+              const totalJoined = room.participantCount ?? room.participants?.length ?? 1;
+              const liveCount = room.liveParticipantsCount ?? 0;
               return (
                 <div
                   key={room.id}
@@ -235,7 +250,11 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
                   <div className="pt-2 border-t border-[var(--color-border)]/60 flex items-center justify-between">
                     <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span>{participantCount} joined</span>
+                      <span>
+                        {liveCount > 0
+                          ? `${liveCount} online • ${totalJoined} joined`
+                          : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
+                      </span>
                     </div>
 
                     <button

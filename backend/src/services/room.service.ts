@@ -6,6 +6,7 @@ import {
   broadcastRoomTerminated,
   broadcastRoomUpdated,
 } from "../sockets/services/roomSocket.service.ts";
+import { roomStateManager } from "../sockets/state/roomState.manager.ts";
 
 const userSelect = { id: true, name: true, email: true, avatar: true };
 const roomInclude = {
@@ -30,6 +31,88 @@ export class RoomService {
     return { category: cat, customCategory: custom };
   }
 
+  // Cache room metadata in live socket state so immediate joins avoid cold DB lookup latency
+  private static cacheRoomMeta(room: {
+    id: string;
+    roomCode: string;
+    isPrivate: boolean;
+    creatorId?: string | null;
+    inviteToken?: string | null;
+    status: "ACTIVE" | "SCHEDULED" | "ENDED";
+    scheduledAt?: Date | null;
+    scheduledEndTime?: Date | null;
+    title?: string | null;
+  }) {
+    const meta = {
+      id: room.id,
+      roomCode: room.roomCode,
+      isPrivate: room.isPrivate,
+      creatorId: room.creatorId,
+      inviteToken: room.inviteToken,
+      status: room.status,
+      scheduledAt: room.scheduledAt,
+      scheduledEndTime: room.scheduledEndTime,
+      title: room.title,
+    };
+    roomStateManager.setRoomMeta(room.id, meta);
+    roomStateManager.setRoomMeta(room.roomCode, meta);
+  }
+
+  // Enrich a room record with merged joined participants + live connected socket user counts
+  public static enrichRoomWithCounts<
+    T extends {
+      id: string;
+      roomCode?: string;
+      status?: string;
+      creatorId?: string;
+      creator?: { id: string; name: string; email?: string; avatar?: string | null } | null;
+      participants?: Array<{ id: string; name: string; email?: string; avatar?: string | null }>;
+    }
+  >(room: T): T & { participantCount: number; liveParticipantsCount: number } {
+    const byId = new Map<string, { id: string; name: string; email?: string; avatar?: string | null }>();
+
+    if (Array.isArray(room.participants)) {
+      for (const p of room.participants) {
+        if (p?.id) byId.set(p.id, p);
+      }
+    }
+    if (room.creator?.id && !byId.has(room.creator.id)) {
+      byId.set(room.creator.id, room.creator);
+    }
+
+    const sessionAttendance = [
+      ...roomStateManager.getAttendance(room.id),
+      ...(room.roomCode ? roomStateManager.getAttendance(room.roomCode) : []),
+    ];
+    for (const att of sessionAttendance) {
+      if (att.userId && !byId.has(att.userId)) {
+        byId.set(att.userId, {
+          id: att.userId,
+          name: att.name,
+          avatar: att.avatar ?? null,
+        });
+      }
+    }
+
+    const mergedParticipants = Array.from(byId.values());
+    const livePeers =
+      room.status === RoomStatus.ENDED
+        ? []
+        : roomStateManager.getRoomPeers(room.id).length > 0
+        ? roomStateManager.getRoomPeers(room.id)
+        : room.roomCode
+        ? roomStateManager.getRoomPeers(room.roomCode)
+        : [];
+    const liveUniqueIds = new Set(livePeers.map((p) => p.userId || p.socketId));
+
+    return {
+      ...room,
+      participants: mergedParticipants,
+      participantCount: mergedParticipants.length,
+      liveParticipantsCount: liveUniqueIds.size,
+    };
+  }
+
   // Create instant active room
   public static async createInstantRoom(params: {
     userId: string;
@@ -46,7 +129,7 @@ export class RoomService {
     const { category, customCategory } = this.resolveCategory(params.category, params.customCategory);
     const isPrivate = Boolean(params.isPrivate);
 
-    return prisma.room.create({
+    const room = await prisma.room.create({
       data: {
         roomCode,
         title: params.title || "Untitled Room",
@@ -65,6 +148,9 @@ export class RoomService {
       },
       include: roomInclude,
     });
+
+    this.cacheRoomMeta(room);
+    return this.enrichRoomWithCounts(room);
   }
 
   // Schedule room for a future date/time
@@ -84,7 +170,7 @@ export class RoomService {
     const { category, customCategory } = this.resolveCategory(params.category, params.customCategory);
     const isPrivate = Boolean(params.isPrivate);
 
-    return prisma.room.create({
+    const room = await prisma.room.create({
       data: {
         roomCode,
         title: params.title,
@@ -104,6 +190,9 @@ export class RoomService {
       },
       include: roomInclude,
     });
+
+    this.cacheRoomMeta(room);
+    return this.enrichRoomWithCounts(room);
   }
 
   // Search, filter, and paginate rooms
@@ -191,7 +280,7 @@ export class RoomService {
       page,
       limit,
       totalPages: Math.ceil(total / limit) || 1,
-      rooms,
+      rooms: rooms.map((r) => this.enrichRoomWithCounts(r)),
     };
   }
 
@@ -276,7 +365,7 @@ export class RoomService {
         duration
       );
 
-      return endedRoom;
+      return this.enrichRoomWithCounts(endedRoom);
     }
 
     // Auto-activate scheduled room if start time has arrived
@@ -298,10 +387,14 @@ export class RoomService {
         message: "Room is now active.",
       });
 
-      return activeRoom;
+      this.cacheRoomMeta(activeRoom);
+      return this.enrichRoomWithCounts(activeRoom);
     }
 
-    return room;
+    if (room.status !== RoomStatus.ENDED) {
+      this.cacheRoomMeta(room);
+    }
+    return this.enrichRoomWithCounts(room);
   }
 
   // Add user to room participants with access check
@@ -324,7 +417,7 @@ export class RoomService {
       );
     }
 
-    return prisma.room.update({
+    const updated = await prisma.room.update({
       where: { id: room.id },
       data: {
         participants: {
@@ -333,6 +426,7 @@ export class RoomService {
       },
       include: roomInclude,
     });
+    return this.enrichRoomWithCounts(updated);
   }
 
   // Remove user from room participants
@@ -414,7 +508,6 @@ export class RoomService {
         status: RoomStatus.ENDED,
         endedAt,
         duration,
-        participants: { set: [] }, // Disconnect all participants from the room in DB
       },
       include: roomInclude,
     });
@@ -427,7 +520,7 @@ export class RoomService {
       duration
     );
 
-    return endedRoom;
+    return this.enrichRoomWithCounts(endedRoom);
   }
 
   // Update room settings (Host only)

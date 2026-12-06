@@ -20,16 +20,31 @@ export default function HomeView({
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [myRooms, setMyRooms] = useState([]);
-  const [recentRooms, setRecentRooms] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [myRooms, setMyRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
+  const [recentRooms, setRecentRooms] = useState(
+    () => roomApi.peekSearchRooms({ limit: 4 })?.data?.rooms || []
+  );
+  const [isLoading, setIsLoading] = useState(
+    () => !(userApi.peekMyRooms('all') && roomApi.peekSearchRooms({ limit: 4 }))
+  );
 
   useEffect(() => {
     let isMounted = true;
+    const unsubMyRooms = userApi.subscribeMyRooms('all', (res) => {
+      if (isMounted && res?.data?.rooms) {
+        setMyRooms(res.data.rooms);
+      }
+    });
+    const unsubExplore = roomApi.subscribeSearchRooms({ limit: 4 }, (res) => {
+      if (isMounted && res?.data?.rooms) {
+        setRecentRooms(res.data.rooms);
+      }
+    });
+
     const loadHomeData = async () => {
       try {
         const [myRoomsRes, exploreRes] = await Promise.allSettled([
-          userApi.getMyRooms(),
+          userApi.getMyRooms('all'),
           roomApi.searchRooms({ limit: 4 }),
         ]);
 
@@ -51,6 +66,8 @@ export default function HomeView({
     loadHomeData();
     return () => {
       isMounted = false;
+      unsubMyRooms();
+      unsubExplore();
     };
   }, []);
 
@@ -246,7 +263,13 @@ export default function HomeView({
                 subtitle={latestMyRoom.description || 'Active persistent collaboration room.'}
                 thumbnail={studySunset}
                 status={latestMyRoom.status === 'ACTIVE' ? 'live' : 'scheduled'}
-                members={`${latestMyRoom.participants?.length || 1} participant`}
+                members={(() => {
+                  const total = latestMyRoom.participantCount ?? latestMyRoom.participants?.length ?? 1;
+                  const live = latestMyRoom.liveParticipantsCount ?? 0;
+                  return live > 0
+                    ? `${live} active (${total} joined)`
+                    : `${total} user${total === 1 ? '' : 's'}`;
+                })()}
                 onJoin={() => onOpenJoin?.(latestMyRoom.roomCode || latestMyRoom.id)}
                 buttonText="Enter Room →"
               />
@@ -298,9 +321,15 @@ export default function HomeView({
                       <div className="text-xs font-bold text-[var(--color-text-primary)] line-clamp-1">
                         {r.title}
                       </div>
-                      <div className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1 mt-0.5">
+                      <div className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-0.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                         <span>{r.category}</span>
+                        <span>•</span>
+                        <span>
+                          {r.liveParticipantsCount > 0
+                            ? `${r.liveParticipantsCount} online`
+                            : `${r.participantCount ?? r.participants?.length ?? 1} user${(r.participantCount ?? r.participants?.length ?? 1) === 1 ? '' : 's'}`}
+                        </span>
                       </div>
                     </div>
                     <span className="text-xs font-semibold text-[#543FE3]">
