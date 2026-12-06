@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useRoom } from '../../context/RoomContext';
 import { useTheme } from '../../context/ThemeContext';
 import { learningRoomLogo } from '../../assets';
-import RoomPomodoro from './RoomPomodoro';
+import AvatarStack from '../common/AvatarStack';
 
 // Room top header with meeting controls and navigation
 export default function RoomHeader(props = {}) {
@@ -26,6 +26,11 @@ export default function RoomHeader(props = {}) {
   const isChatOpen = props.isChatOpen ?? room.isChatOpen;
   const setIsChatOpen = props.setIsChatOpen ?? room.setIsChatOpen;
   const unreadChatCount = props.unreadChatCount ?? room.chatMessages?.length ?? 0;
+  const isToolsOpen = props.isToolsOpen ?? room.isToolsOpen ?? false;
+  const setIsToolsOpen = props.setIsToolsOpen ?? room.setIsToolsOpen;
+  const pendingDoubtCount = props.pendingDoubtCount ?? room.pendingDoubtCount ?? 0;
+  const roomTimer = props.roomTimer ?? room.roomTimer;
+  const deskStatus = props.deskStatus ?? room.deskStatus ?? '';
   const peers = props.peers ?? room.peers ?? [];
   const currentUser = props.currentUser ?? room.currentUser;
   const isVideoGalleryOpen = props.isVideoGalleryOpen ?? room.isVideoGalleryOpen;
@@ -115,72 +120,27 @@ export default function RoomHeader(props = {}) {
           </div>
         </div>
 
-        {/* Center: Synchronized Pomodoro Timer + Collaborators */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {/* Synchronized Room Pomodoro Timer Pill */}
-          <RoomPomodoro isHost={isHost} />
-
-          {/* Connected Collaborators (Desktop & Laptop) */}
-          <div className="hidden lg:flex items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-xs font-semibold shadow-2xs">
-              <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-              <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">
-                {isSocketConnected ? 'Live' : 'Connecting'}
-              </span>
-            </div>
-
-            {/* Real Dynamic Collaborator Avatars (Click to open Members roster) */}
-            <div
-              onClick={() => setIsMembersOpen?.((prev) => !prev)}
-              className="flex items-center -space-x-1.5 cursor-pointer hover:opacity-85 transition-opacity"
-              title={`Click to view all ${totalConnected} room members and moderation controls`}
-            >
-            {/* Current User */}
-            {currentUser?.avatar ? (
-              <img
-                src={currentUser.avatar}
-                alt={currentUser?.name || 'You'}
-                className="w-6 h-6 rounded-full object-cover ring-2 ring-[var(--color-surface)] shadow-xs"
-                title={`${currentUser?.name || 'You'} (You)`}
-              />
-            ) : (
-              <div
-                className="w-6 h-6 rounded-full bg-[#543FE3] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[var(--color-surface)] shadow-xs"
-                title={`${currentUser?.name || 'You'} (You)`}
-              >
-                {(currentUser?.name || 'Y').charAt(0).toUpperCase()}
-              </div>
-            )}
-
-            {/* Remote Connected Peers */}
-            {peers.slice(0, 3).map((peer) =>
-              peer.avatar ? (
-                <img
-                  key={peer.socketId}
-                  src={peer.avatar}
-                  alt={peer.name}
-                  className="w-6 h-6 rounded-full object-cover ring-2 ring-[var(--color-surface)] shadow-xs"
-                  title={`${peer.name}${peer.isAudioMuted ? ' (Muted)' : ' (Active)'}`}
-                />
-              ) : (
-                <div
-                  key={peer.socketId}
-                  className="w-6 h-6 rounded-full bg-[#3B82F6] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[var(--color-surface)] shadow-xs"
-                  title={`${peer.name}${peer.isAudioMuted ? ' (Muted)' : ' (Active)'}`}
-                >
-                  {(peer.name || 'C').charAt(0).toUpperCase()}
-                </div>
-              )
-            )}
-
-            {peers.length > 3 && (
-              <span className="w-6 h-6 rounded-full bg-[var(--color-brand)] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[var(--color-surface)]">
-                +{peers.length - 3}
-              </span>
-            )}
+        {/* Center: Live Indicator + Collaborator Avatars */}
+        <div className="hidden lg:flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-xs font-semibold shadow-2xs">
+            <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+              {isSocketConnected ? 'Live' : 'Connecting'}
+            </span>
           </div>
+
+          <AvatarStack
+            showLeadUser
+            leadAvatar={currentUser?.avatar}
+            leadAlt={currentUser?.name || 'You'}
+            leadStatus={deskStatus}
+            avatars={peers.slice(0, 3)}
+            extraCount={peers.length > 3 ? `+${peers.length - 3}` : ''}
+            size="w-6 h-6"
+            onClick={() => setIsMembersOpen?.((prev) => !prev)}
+            title={`Click to view all ${totalConnected} room members and moderation controls`}
+          />
         </div>
-      </div>
 
         {/* Right Section: Mobile pills + Desktop full controls */}
         <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
@@ -375,6 +335,44 @@ export default function RoomHeader(props = {}) {
               <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8" />
               <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
             </svg>
+          </button>
+
+          {/* Unified Single Study Tools Tab Button (Timer, Doubts, Status, Goals) */}
+          <button
+            type="button"
+            data-tools-toggle="true"
+            onClick={() => setIsToolsOpen?.((prev) => !prev)}
+            aria-expanded={isToolsOpen}
+            className={`hidden sm:flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+              isToolsOpen
+                ? 'bg-[var(--color-brand)] text-white shadow-xs'
+                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+            }`}
+            title="Study Tools (Timer, Doubts, Status, Goals)"
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span className="hidden lg:inline">Tools</span>
+            {roomTimer?.isRunning && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isToolsOpen ? 'bg-white' : 'bg-emerald-500 animate-pulse'
+                }`}
+              />
+            )}
+            {pendingDoubtCount > 0 && (
+              <span
+                className={`min-w-4 h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                  isToolsOpen ? 'bg-white text-[var(--color-brand)]' : 'bg-amber-500 text-white'
+                }`}
+              >
+                {pendingDoubtCount}
+              </span>
+            )}
           </button>
 
           {/* Side Chat Toggle Button (Desktop & Tablet) */}
@@ -656,6 +654,36 @@ export default function RoomHeader(props = {}) {
                 {isScreenSharing && <span className="text-[11px] text-blue-600 font-bold">Sharing</span>}
               </button>
             )}
+
+            {/* Unified Study Tools (Timer, Doubts, Status, Goals) */}
+            <button
+              type="button"
+              data-tools-toggle="true"
+              onClick={() => {
+                setIsToolsOpen?.((prev) => !prev);
+                setIsMobileMenuOpen(false);
+              }}
+              className="flex items-center justify-between w-full p-3 rounded-xl hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-primary)] cursor-pointer"
+            >
+              <span className="flex items-center gap-3">
+                <svg className="w-5 h-5 text-[var(--color-brand)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+                <span>Study Tools</span>
+              </span>
+              {pendingDoubtCount > 0 ? (
+                <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                  {pendingDoubtCount} doubts
+                </span>
+              ) : (
+                <span className="text-[10px] font-semibold text-[var(--color-text-secondary)]">
+                  Timer, Doubts, Status, Goals
+                </span>
+              )}
+            </button>
 
             {/* Room Members Roster */}
             <button

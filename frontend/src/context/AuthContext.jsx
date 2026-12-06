@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { authApi } from '../api/auth.api';
+import { clearAllCache } from '../utils/apiCache';
 
 const AuthContext = createContext(null);
 
@@ -43,6 +44,15 @@ export const AuthProvider = ({ children }) => {
   // Sync state to localStorage
   const saveSession = useCallback((newToken, newUser) => {
     try {
+      const prevSaved = localStorage.getItem('learningroom_user');
+      const prevUserId = prevSaved ? JSON.parse(prevSaved)?.id : null;
+      if (!newToken || !newUser || (prevUserId && newUser.id !== prevUserId)) {
+        clearAllCache();
+      }
+    } catch {
+      clearAllCache();
+    }
+    try {
       if (newToken) {
         localStorage.setItem('learningroom_token', newToken);
       } else {
@@ -77,8 +87,9 @@ export const AuthProvider = ({ children }) => {
 
       try {
         const response = await authApi.getMe();
-        if (response?.data?.user) {
-          saveSession(savedToken, response.data.user);
+        const meUser = response?.data?.user || (response?.data?.id ? response.data : null);
+        if (meUser) {
+          saveSession(savedToken, meUser);
         }
       } catch (err) {
         // Only wipe session if token is genuinely invalid or expired

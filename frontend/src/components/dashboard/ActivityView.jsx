@@ -13,27 +13,35 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
   const [activeFilter, setActiveFilter] = useState('Full History');
   const [timeFilter, setTimeFilter] = useState('This week');
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
-  const [rooms, setRooms] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [rooms, setRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
+  const [isLoading, setIsLoading] = useState(() => !userApi.peekMyRooms('all'));
   const [errorMessage, setErrorMessage] = useState('');
 
   const filterButtons = ['Full History', 'Created', 'Joined', 'Completed'];
 
-  // Fetch real rooms and activity data
+  // Fetch real rooms and activity data (uses shared cache for instant tab switches)
   useEffect(() => {
     let isMounted = true;
+    const cached = userApi.peekMyRooms('all');
+    const unsub = userApi.subscribeMyRooms('all', (res) => {
+      if (isMounted && res?.data?.rooms) {
+        setRooms(res.data.rooms);
+      }
+    });
 
     const fetchActivityData = async () => {
-      setIsLoading(true);
+      if (!cached) {
+        setIsLoading(true);
+      }
       setErrorMessage('');
       try {
-        const response = await userApi.getMyRooms();
+        const response = await userApi.getMyRooms('all');
         if (isMounted) {
           const userRooms = response.data?.rooms || [];
           setRooms(userRooms);
         }
       } catch (err) {
-        if (isMounted) {
+        if (isMounted && !cached) {
           console.error('[Activity] Error fetching activity data:', err);
           setErrorMessage(err.message || 'Unable to load real activity data.');
         }
@@ -48,6 +56,7 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
 
     return () => {
       isMounted = false;
+      unsub();
     };
   }, []);
 
@@ -402,6 +411,10 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
                                     ✓ Completed {room.duration ? `(${Math.floor(room.duration / 60)}m)` : ''}
                                   </span>
                                 )}
+
+                                <span className="text-[#717382] dark:text-[#9193A1] font-medium">
+                                  • {room.participantCount ?? participantsList.length} user{(room.participantCount ?? participantsList.length) === 1 ? '' : 's'}
+                                </span>
                               </div>
                             </div>
 

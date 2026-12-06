@@ -21,12 +21,20 @@ export const socketAuthMiddleware = async (
       try {
         const payload = verifyAccessToken(token);
         // Fast DB lookup with 2.5s timeout so socket handshake never hangs or disconnects
-        const userPromise = prisma.user
-          .findUnique({
+        const userPromise = (async () => {
+          const byId = await prisma.user.findUnique({
             where: { id: payload.userId },
             select: { id: true, name: true, email: true, avatar: true },
-          })
-          .catch(() => null);
+          });
+          if (byId) return byId;
+          if (payload.email) {
+            return prisma.user.findUnique({
+              where: { email: payload.email },
+              select: { id: true, name: true, email: true, avatar: true },
+            });
+          }
+          return null;
+        })().catch(() => null);
         const timeoutPromise = new Promise<null>((resolve) =>
           setTimeout(() => resolve(null), 2500)
         );

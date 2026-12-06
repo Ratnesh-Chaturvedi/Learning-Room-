@@ -25,6 +25,7 @@ const envSchema = z.object({
 
   // Database (PostgreSQL / Neon)
   DATABASE_URL: z.string().default(""),
+  DIRECT_URL: z.string().optional(),
 
   // JWT / Security
   JWT_SECRET: z.string().default("learning-room-jwt-secret-production-fallback"),
@@ -46,9 +47,15 @@ const envSchema = z.object({
   CLOUDINARY_URL: z.string().optional(),
 });
 
-// Normalize environment aliases and whitespace
+// Normalize environment aliases, accidental duplicate prefixes, and whitespace
+const cleanDatabaseUrl = (process.env.DATABASE_URL || "")
+  .trim()
+  .replace(/^DATABASE_URL=\s*/i, "")
+  .replace(/^["']|["']$/g, "");
+
 const rawEnv = {
   ...process.env,
+  DATABASE_URL: cleanDatabaseUrl,
   CLOUDINARY_CLOUD_NAME: (process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUD_NAME || "").trim(),
   CLOUDINARY_API_KEY: (process.env.CLOUDINARY_API_KEY || process.env.API_KEY || "").trim(),
   CLOUDINARY_API_SECRET: (process.env.CLOUDINARY_API_SECRET || process.env.API_SECRET || "").trim(),

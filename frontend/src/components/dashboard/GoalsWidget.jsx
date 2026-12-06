@@ -2,17 +2,17 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { goalApi } from '../../api/goal.api';
 
 export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
-  const [goals, setGoals] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [goals, setGoals] = useState(() => goalApi.peekGoals('all')?.data?.goals || []);
+  const [isLoading, setIsLoading] = useState(() => !goalApi.peekGoals('all'));
   const [newTitle, setNewTitle] = useState('');
   const [newTarget, setNewTarget] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'active' | 'completed'
   const [showAddForm, setShowAddForm] = useState(false);
 
-  const fetchGoals = useCallback(async () => {
+  const fetchGoals = useCallback(async (force = false) => {
     try {
-      const response = await goalApi.getGoals();
+      const response = await goalApi.getGoals('all', { force });
       setGoals(response.data?.goals || []);
     } catch (err) {
       console.error('[Goals] Failed to fetch goals:', err);
@@ -23,9 +23,15 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
 
   useEffect(() => {
     let ignore = false;
+    const unsub = goalApi.subscribeGoals('all', (res) => {
+      if (!ignore && res?.data?.goals) {
+        setGoals(res.data.goals);
+      }
+    });
+
     const load = async () => {
       try {
-        const response = await goalApi.getGoals();
+        const response = await goalApi.getGoals('all');
         if (!ignore) {
           setGoals(response.data?.goals || []);
         }
@@ -40,6 +46,7 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
     load();
     return () => {
       ignore = true;
+      unsub();
     };
   }, []);
 
@@ -57,7 +64,11 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
       });
       const created = response.data?.goal;
       if (created) {
-        setGoals((prev) => [created, ...prev]);
+        setGoals((prev) => {
+          const next = [created, ...prev];
+          goalApi.setCachedGoals(next);
+          return next;
+        });
         setNewTitle('');
         setNewTarget(1);
         setShowAddForm(false);
@@ -69,10 +80,28 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
     }
   };
 
+  const emitGoalCompletedEvent = useCallback((goal) => {
+    if (!goal?.title || typeof window === 'undefined') return;
+    const detail = { goalId: goal.id, goalTitle: goal.title };
+    window.dispatchEvent(new CustomEvent('learningroom:goal-completed', { detail }));
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('learningroom_goals');
+        ch.postMessage({ type: 'goal-completed', ...detail });
+        ch.close();
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }, []);
+
   const handleToggle = async (goalId) => {
+    const targetGoal = goals.find((g) => g.id === goalId);
+    const willComplete = targetGoal ? !targetGoal.completed : false;
+
     // Optimistic update
-    setGoals((prev) =>
-      prev.map((g) => {
+    setGoals((prev) => {
+      const next = prev.map((g) => {
         if (g.id !== goalId) return g;
         const nextCompleted = !g.completed;
         return {
@@ -80,15 +109,20 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
           completed: nextCompleted,
           currentCount: nextCompleted ? g.targetCount : Math.max(0, g.currentCount - 1),
         };
-      })
-    );
+      });
+      goalApi.setCachedGoals(next);
+      return next;
+    });
 
     try {
       await goalApi.toggleGoal(goalId);
+      if (willComplete && targetGoal) {
+        emitGoalCompletedEvent(targetGoal);
+      }
     } catch (err) {
       console.error('[Goals] Error toggling goal:', err);
       // Rollback on error
-      fetchGoals();
+      fetchGoals(true);
     }
   };
 
@@ -100,32 +134,41 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
     const isNowCompleted = nextCount >= goal.targetCount;
 
     // Optimistic update
-    setGoals((prev) =>
-      prev.map((g) =>
+    setGoals((prev) => {
+      const next = prev.map((g) =>
         g.id === goal.id
           ? { ...g, currentCount: nextCount, completed: isNowCompleted }
           : g
-      )
-    );
+      );
+      goalApi.setCachedGoals(next);
+      return next;
+    });
 
     try {
       await goalApi.updateGoal(goal.id, { currentCount: nextCount });
+      if (isNowCompleted) {
+        emitGoalCompletedEvent(goal);
+      }
     } catch (err) {
       console.error('[Goals] Error updating goal:', err);
-      fetchGoals();
+      fetchGoals(true);
     }
   };
 
   const handleDelete = async (goalId, e) => {
     if (e) e.stopPropagation();
     // Optimistic remove
-    setGoals((prev) => prev.filter((g) => g.id !== goalId));
+    setGoals((prev) => {
+      const next = prev.filter((g) => g.id !== goalId);
+      goalApi.setCachedGoals(next);
+      return next;
+    });
 
     try {
       await goalApi.deleteGoal(goalId);
     } catch (err) {
       console.error('[Goals] Error deleting goal:', err);
-      fetchGoals();
+      fetchGoals(true);
     }
   };
 

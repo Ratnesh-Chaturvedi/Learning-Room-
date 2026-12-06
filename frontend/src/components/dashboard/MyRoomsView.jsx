@@ -6,10 +6,11 @@ import { useAuth } from '../../context/AuthContext';
 export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
   const { user } = useAuth();
   const [activeFilter, setActiveFilter] = useState('all');
-  const [rooms, setRooms] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [rooms, setRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
+  const [isLoading, setIsLoading] = useState(() => !userApi.peekMyRooms('all'));
   const [errorMessage, setErrorMessage] = useState('');
   const [copiedRoomId, setCopiedRoomId] = useState(null);
+  const [expandedRosterRoomId, setExpandedRosterRoomId] = useState(null);
 
   const filterTabs = [
     { key: 'all', label: 'All Rooms' },
@@ -19,24 +20,41 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
     { key: 'archived', label: 'Past / Ended' },
   ];
 
-  const fetchMyRooms = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage('');
-    try {
-      const response = await userApi.getMyRooms(activeFilter);
-      setRooms(response.data?.rooms || []);
-    } catch (err) {
-      setErrorMessage(err.message || 'Failed to load your rooms.');
-      setRooms([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeFilter]);
+  const fetchMyRooms = useCallback(
+    async (force = false) => {
+      if (force || !userApi.peekMyRooms(activeFilter)) {
+        setIsLoading(true);
+      }
+      setErrorMessage('');
+      try {
+        const response = await userApi.getMyRooms(activeFilter, { force });
+        setRooms(response.data?.rooms || []);
+      } catch (err) {
+        setErrorMessage(err.message || 'Failed to load your rooms.');
+        setRooms([]);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [activeFilter]
+  );
 
   useEffect(() => {
     let ignore = false;
+    const cached = userApi.peekMyRooms(activeFilter);
+    const unsub = userApi.subscribeMyRooms(activeFilter, (res) => {
+      if (!ignore && res?.data?.rooms) {
+        setRooms(res.data.rooms);
+      }
+    });
+
     const load = async () => {
-      setIsLoading(true);
+      if (!cached) {
+        setIsLoading(true);
+      } else {
+        setRooms(cached.data?.rooms || []);
+        setIsLoading(false);
+      }
       setErrorMessage('');
       try {
         const response = await userApi.getMyRooms(activeFilter);
@@ -44,7 +62,7 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
           setRooms(response.data?.rooms || []);
         }
       } catch (err) {
-        if (!ignore) {
+        if (!ignore && !cached) {
           setErrorMessage(err.message || 'Failed to load your rooms.');
           setRooms([]);
         }
@@ -57,6 +75,7 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
     load();
     return () => {
       ignore = true;
+      unsub();
     };
   }, [activeFilter]);
 
@@ -206,37 +225,104 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
                   </div>
                 </div>
 
-                {/* Bottom Actions */}
-                <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-2">
-                  <div className="text-[11px] text-[var(--color-text-secondary)]">
-                    {room.participants?.length || 0} participant{room.participants?.length === 1 ? '' : 's'}
-                  </div>
+                  {/* Bottom Actions & User Count / Host Joined Users Roster */}
+                  {(() => {
+                    const participantsList = Array.isArray(room.participants) ? room.participants : [];
+                    const totalJoined = room.participantCount ?? participantsList.length;
+                    const liveCount = room.liveParticipantsCount ?? 0;
+                    const isRosterExpanded = expandedRosterRoomId === room.id;
 
-                  <div className="flex items-center gap-2">
-                    {isHost && !isEnded && (
-                      <button
-                        type="button"
-                        onClick={() => handleEndRoom(room.id)}
-                        className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
-                        title="End meeting for all participants"
-                      >
-                        End Room
-                      </button>
-                    )}
+                    return (
+                      <>
+                        <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)]">
+                            <span className="font-semibold text-[var(--color-text-primary)]">
+                              {isEnded
+                                ? `${totalJoined} user${totalJoined === 1 ? '' : 's'} joined`
+                                : liveCount > 0
+                                ? `${liveCount} active • ${totalJoined} joined`
+                                : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
+                            </span>
+                            {isHost && isEnded && totalJoined > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedRosterRoomId((prev) => (prev === room.id ? null : room.id))
+                                }
+                                className="text-[11px] font-bold text-[#543FE3] dark:text-[#A798FF] hover:underline cursor-pointer"
+                              >
+                                {isRosterExpanded ? 'Hide users ▲' : 'View users ▼'}
+                              </button>
+                            )}
+                          </div>
 
-                    {!isEnded ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenRoom(`${room.roomCode || room.id}${tokenQuery}`)}
-                        className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-semibold text-xs px-4 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
-                      >
-                        Enter Room →
-                      </button>
-                    ) : (
-                      <span className="text-xs text-gray-400 italic">Terminated</span>
-                    )}
-                  </div>
-                </div>
+                          <div className="flex items-center gap-2">
+                            {isHost && !isEnded && (
+                              <button
+                                type="button"
+                                onClick={() => handleEndRoom(room.id)}
+                                className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                                title="End meeting for all participants"
+                              >
+                                End Room
+                              </button>
+                            )}
+
+                            {!isEnded ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenRoom(`${room.roomCode || room.id}${tokenQuery}`)}
+                                className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-semibold text-xs px-4 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
+                              >
+                                Enter Room →
+                              </button>
+                            ) : (
+                              <span className="text-xs text-gray-400 italic">Terminated</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Host Post-Termination Joined Users List */}
+                        {isHost && isEnded && isRosterExpanded && (
+                          <div className="pt-2.5 border-t border-dashed border-[var(--color-border)] space-y-1.5">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-secondary)]">
+                              Joined Participants ({totalJoined})
+                            </div>
+                            <div className="max-h-36 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                              {participantsList.map((p, idx) => (
+                                <div
+                                  key={p.id || idx}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--color-surface-secondary)]/70"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {p.avatar ? (
+                                      <img
+                                        src={p.avatar}
+                                        alt={p.name}
+                                        className="w-5 h-5 rounded-full object-cover shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-5 h-5 rounded-full bg-[#543FE3] text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                                        {(p.name || 'U').charAt(0).toUpperCase()}
+                                      </div>
+                                    )}
+                                    <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                                      {p.name || 'Collaborator'}
+                                    </span>
+                                  </div>
+                                  {p.id === room.creatorId && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                                      Host
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
               </div>
             );
           })}

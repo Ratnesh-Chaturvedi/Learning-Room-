@@ -17,6 +17,8 @@ export const broadcastRoomTerminated = (
   endedAt: Date = new Date(),
   duration?: number | null
 ) => {
+  const joinedUsers = roomStateManager.getAttendance(roomId);
+
   // 1. Mark in-memory state as ended so future join attempts are instantly rejected
   roomStateManager.markRoomEnded(roomId);
   roomStateManager.markRoomEnded(roomCode);
@@ -30,6 +32,8 @@ export const broadcastRoomTerminated = (
     reason,
     endedAt: endedAt.toISOString(),
     duration,
+    joinedCount: joinedUsers.length,
+    joinedUsers,
   };
 
   const targetRooms = Array.from(

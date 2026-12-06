@@ -97,6 +97,9 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       }
     } else {
       try {
+        const DB_LOOKUP_TIMEOUT = Symbol("DB_LOOKUP_TIMEOUT");
+        const DB_LOOKUP_ERROR = Symbol("DB_LOOKUP_ERROR");
+
         const dbLookupPromise = prisma.room
           .findFirst({
             where: {
@@ -112,15 +115,23 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
           })
           .catch((dbErr) => {
             console.warn("[WebRTC] DB lookup rejected:", dbErr?.message || dbErr);
-            return null;
+            return DB_LOOKUP_ERROR;
           });
 
-        // Fast timeout DB lookup (1.5s) to support cold Neon DB connections without breaking sync
-        const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), 1500)
+        // Allow up to 8s for remote Neon DB lookups before timing out
+        const timeoutPromise = new Promise<typeof DB_LOOKUP_TIMEOUT>((resolve) =>
+          setTimeout(() => resolve(DB_LOOKUP_TIMEOUT), 8000)
         );
 
-        const room = await Promise.race([dbLookupPromise, timeoutPromise]);
+        const lookupResult = await Promise.race([dbLookupPromise, timeoutPromise]);
+
+        if (typeof lookupResult === "symbol") {
+          throw new Error(
+            lookupResult === DB_LOOKUP_TIMEOUT ? "Database lookup timed out" : "Database lookup failed"
+          );
+        }
+
+        const room = lookupResult;
 
         if (room) {
           // If room in DB has ended, reject immediately
@@ -307,6 +318,10 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     }
 
     // Direct join flow
+    const cleanDeskStatus =
+      typeof initialMediaState?.deskStatus === "string"
+        ? initialMediaState.deskStatus.trim().slice(0, 48)
+        : "";
     const peer: PeerUser = {
       socketId: socket.id,
       userId,
@@ -315,11 +330,19 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       isAudioMuted: initialMediaState?.isAudioMuted ?? false,
       isVideoOff: initialMediaState?.isVideoOff ?? false,
       isHandRaised: false,
+      ...(cleanDeskStatus ? { deskStatus: cleanDeskStatus } : {}),
       joinedAt: new Date().toISOString(),
     };
 
     const existingPeers = roomStateManager.getRoomPeers(canonicalId);
     roomStateManager.addPeer(canonicalId, peer);
+    roomStateManager.recordAttendance(canonicalId, {
+      userId,
+      name,
+      avatar,
+      joinedAt: peer.joinedAt,
+      isHost,
+    });
 
     // Cancel any pending empty-room 5-minute auto-termination countdown
     cancelEmptyRoomTermination(canonicalId);
@@ -332,11 +355,12 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
     targetRooms.forEach((r) => socket.join(r));
 
-    // If room exists in DB, ensure user is registered in participants
-    if (roomFoundInDb && (authUser?.id || user?.id)) {
+    // Persist participant membership in DB even when metadata was served from cache
+    if (userId && !userId.startsWith("user-") && canonicalId) {
+      const dbTargetId = roomStateManager.getRoomMeta(canonicalId)?.id || canonicalId;
       prisma.room
         .update({
-          where: { id: canonicalId },
+          where: { id: dbTargetId },
           data: { participants: { connect: { id: userId } } },
         })
         .catch(() => {});
@@ -357,6 +381,10 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     // Deliver chat history from canonical ID
     const chatHistory = roomStateManager.getChatHistory(canonicalId);
     socket.emit("chat:history", chatHistory);
+
+    // Deliver Doubt Board history from canonical ID
+    const doubtHistory = roomStateManager.getDoubts(canonicalId);
+    socket.emit("doubt:history", doubtHistory);
 
     // Deliver active shared Pomodoro timer state if exists
     const currentTimer = roomStateManager.getRoomTimer(canonicalId);
@@ -403,6 +431,13 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
 
     const existingPeers = roomStateManager.getRoomPeers(canonicalId);
     roomStateManager.addPeer(canonicalId, peer);
+    roomStateManager.recordAttendance(canonicalId, {
+      userId: peer.userId,
+      name: peer.name,
+      avatar: peer.avatar,
+      joinedAt: peer.joinedAt,
+      isHost: false,
+    });
 
     // Cancel any pending empty-room 5-minute auto-termination countdown
     cancelEmptyRoomTermination(canonicalId);
@@ -431,6 +466,10 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     // Deliver chat history to newly admitted peer
     const chatHistory = roomStateManager.getChatHistory(canonicalId);
     targetSocket.emit("chat:history", chatHistory);
+
+    // Deliver Doubt Board history to newly admitted peer
+    const doubtHistory = roomStateManager.getDoubts(canonicalId);
+    targetSocket.emit("doubt:history", doubtHistory);
 
     // Deliver active shared Pomodoro timer state if exists
     const currentTimer = roomStateManager.getRoomTimer(canonicalId);
@@ -572,6 +611,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const canonicalId = socket.data?.canonicalId || roomStateManager.getCanonicalKey(roomId);
     const meta = roomStateManager.getRoomMeta(canonicalId);
     const canonicalCode = socket.data?.canonicalCode || meta?.roomCode || canonicalId;
+    const joinedUsers = roomStateManager.getAttendance(canonicalId);
 
     // Mark room as ended in state manager cache
     roomStateManager.markRoomEnded(canonicalId);
@@ -596,6 +636,8 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       roomCode: canonicalCode,
       reason: "The meeting host has ended this room session for everyone.",
       endedAt: new Date().toISOString(),
+      joinedCount: joinedUsers.length,
+      joinedUsers,
     };
 
     targetRooms.forEach((r) => {
@@ -610,22 +652,27 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       }
     }
 
-    // Persist termination and disconnect all participants from room in DB if it exists
+    // Persist termination in DB while preserving joined participants history
     prisma.room
       .findFirst({
         where: {
           OR: [{ id: canonicalId }, { roomCode: canonicalCode.toUpperCase() }],
         },
-        select: { id: true },
+        select: { id: true, createdAt: true },
       })
       .then((existingRoom) => {
         if (existingRoom) {
+          const endedAt = new Date();
+          const duration = Math.max(
+            0,
+            Math.floor((endedAt.getTime() - existingRoom.createdAt.getTime()) / 1000)
+          );
           return prisma.room.update({
             where: { id: existingRoom.id },
             data: {
               status: "ENDED",
-              endedAt: new Date(),
-              participants: { set: [] }, // Clears all participants from the room in DB
+              endedAt,
+              duration,
             },
           });
         }

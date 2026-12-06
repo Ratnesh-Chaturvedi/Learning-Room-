@@ -19,27 +19,15 @@ export const authenticate = asyncHandler(
     if (env.NODE_ENV !== "production" && (token.startsWith("dev_token") || token.startsWith("dev_jwt_"))) {
       const userNum = token.includes("2") ? 2 : 1;
       const devEmail = `dev${userNum}@learningroom.app`;
-      let user = null;
-      try {
-        user = await prisma.user.findFirst({ where: { email: devEmail } });
-        if (!user) {
-          user = await prisma.user.create({
-            data: {
-              googleId: `dev-google-user-${userNum}`,
-              name: `Dev User ${userNum}`,
-              email: devEmail,
-            },
-          });
-        }
-      } catch {
-        user = {
-          id: `dev-user-${userNum}`,
-          googleId: `dev-google-user-${userNum}`,
-          name: `Dev User ${userNum}`,
-          email: devEmail,
-          avatar: null,
-          createdAt: new Date(),
-        } as any;
+      let user = await prisma.user.findFirst({ where: { email: devEmail } });
+      if (!user) {
+        user = await prisma.user.create({
+          data: {
+            googleId: `dev-google-user-${userNum}`,
+            name: `Dev User ${userNum}`,
+            email: devEmail,
+          },
+        });
       }
       req.user = user;
       return next();
@@ -49,34 +37,35 @@ export const authenticate = asyncHandler(
       // 2. Verify token signature & expiration
       const payload = verifyAccessToken(token);
 
-      // 3. Find user in PostgreSQL with safe fallback if database is unreachable
+      // 3. Find user in PostgreSQL (or reconcile stale offline-issued JWT by verified email)
       let user = null;
       try {
         user = await prisma.user.findUnique({
           where: { id: payload.userId },
         });
+
+        if (!user && payload.email) {
+          user = await prisma.user.upsert({
+            where: { email: payload.email },
+            update: {},
+            create: {
+              googleId: `sync-${payload.userId}`,
+              email: payload.email,
+              name: payload.name || "LearningRoom User",
+              avatar: payload.avatar || null,
+            },
+          });
+        }
       } catch (_dbError) {
-        console.warn("[AuthMiddleware] Database unreachable, using verified token session fallback");
+        throw new ApiError(503, "Database temporarily unavailable. Please try again.");
       }
 
-      if (user) {
-        req.user = user;
-        return next();
+      if (!user) {
+        throw new ApiError(401, "User no longer exists or session has expired.");
       }
 
-      // If database is offline or user not found, fall back to cryptographically verified JWT data
-      if (payload.userId) {
-        req.user = {
-          id: payload.userId,
-          name: payload.name || "Collaborator",
-          email: payload.email,
-          avatar: payload.avatar || null,
-          createdAt: new Date(),
-        } as any;
-        return next();
-      }
-
-      throw new ApiError(401, "User no longer exists or session has expired.");
+      req.user = user;
+      return next();
     } catch (err: unknown) {
       if (err instanceof ApiError) throw err;
       throw new ApiError(401, "Invalid or expired authentication token.");

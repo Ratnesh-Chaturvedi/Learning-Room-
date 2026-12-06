@@ -1,4 +1,4 @@
-import type { PeerUser, WaitingPeer, ChatMessage, RoomMeta, RoomTimerState } from "../types/socket.types.ts";
+import type { PeerUser, WaitingPeer, ChatMessage, RoomMeta, RoomTimerState, DoubtItem, RoomAttendee } from "../types/socket.types.ts";
 
 // In-memory state manager for live room peer connections, media, knock queue, and chat
 class RoomStateManager {
@@ -16,6 +16,12 @@ class RoomStateManager {
 
   // In-memory shared Pomodoro timers: canonicalRoomId -> RoomTimerState
   private roomTimers: Map<string, RoomTimerState> = new Map();
+
+  // In-memory room Doubt Board items: canonicalRoomId -> DoubtItem[]
+  private roomDoubts: Map<string, DoubtItem[]> = new Map();
+
+  // Persistent session attendance log: canonicalRoomId -> Map<userId, RoomAttendee>
+  private roomAttendance: Map<string, Map<string, RoomAttendee>> = new Map();
 
   // In-memory real-time canvas state per room: canonicalRoomId -> elements array
   private canvasScenes: Map<string, unknown[]> = new Map();
@@ -88,6 +94,33 @@ class RoomStateManager {
           this.canvasFiles.set(meta.id, mergedFiles);
           this.canvasFiles.set(codeKey, mergedFiles);
         }
+
+        // Bridge shared Pomodoro timer
+        const codeTimer = this.roomTimers.get(codeKey);
+        if (codeTimer && !this.roomTimers.has(meta.id)) {
+          this.roomTimers.set(meta.id, codeTimer);
+          this.roomTimers.set(codeKey, codeTimer);
+        }
+
+        // Bridge room doubts
+        const codeDoubts = this.roomDoubts.get(codeKey);
+        if (codeDoubts && !this.roomDoubts.has(meta.id)) {
+          this.roomDoubts.set(meta.id, codeDoubts);
+          this.roomDoubts.set(codeKey, codeDoubts);
+        }
+
+        // Bridge session attendance
+        const codeAttendance = this.roomAttendance.get(codeKey);
+        if (codeAttendance) {
+          const idAttendance = this.roomAttendance.get(meta.id) || new Map<string, RoomAttendee>();
+          codeAttendance.forEach((att, uId) => {
+            if (!idAttendance.has(uId)) {
+              idAttendance.set(uId, att);
+            }
+          });
+          this.roomAttendance.set(meta.id, idAttendance);
+          this.roomAttendance.set(codeKey, idAttendance);
+        }
       }
     }
   }
@@ -152,6 +185,9 @@ class RoomStateManager {
     this.roomTimers.delete(canonicalKey);
     this.roomTimers.delete(cleanKey);
     this.roomTimers.delete(cleanKey.toUpperCase());
+    this.roomDoubts.delete(canonicalKey);
+    this.roomDoubts.delete(cleanKey);
+    this.roomDoubts.delete(cleanKey.toUpperCase());
 
     if (meta?.roomCode) {
       this.rooms.delete(meta.roomCode);
@@ -159,6 +195,7 @@ class RoomStateManager {
       this.waitingRooms.delete(meta.roomCode);
       this.waitingRooms.delete(meta.roomCode.toUpperCase());
       this.roomTimers.delete(meta.roomCode.toUpperCase());
+      this.roomDoubts.delete(meta.roomCode.toUpperCase());
     }
   }
 
@@ -473,7 +510,16 @@ class RoomStateManager {
   public getRoomTimer(roomId: string): RoomTimerState | undefined {
     if (!roomId) return undefined;
     const canonicalKey = this.getCanonicalKey(roomId);
-    return this.roomTimers.get(canonicalKey);
+    let timer = this.roomTimers.get(canonicalKey);
+    if (!timer) {
+      const meta = this.getRoomMeta(roomId);
+      if (meta?.id && this.roomTimers.has(meta.id)) {
+        timer = this.roomTimers.get(meta.id);
+      } else if (meta?.roomCode && this.roomTimers.has(meta.roomCode.toUpperCase())) {
+        timer = this.roomTimers.get(meta.roomCode.toUpperCase());
+      }
+    }
+    return timer;
   }
 
   // Set or update room shared Pomodoro timer state
@@ -496,6 +542,139 @@ class RoomStateManager {
     if (meta?.roomCode) {
       this.roomTimers.delete(meta.roomCode.toUpperCase());
     }
+  }
+
+  // Update peer desk status
+  public updatePeerDeskStatus(roomId: string, socketId: string, deskStatus: string): PeerUser | null {
+    const peer = this.getPeer(roomId, socketId);
+    if (!peer) return null;
+    peer.deskStatus = deskStatus;
+    return peer;
+  }
+
+  // Add a doubt to the room's Doubt Board (capped at 200 items)
+  public addDoubt(roomId: string, doubt: DoubtItem): void {
+    const key = this.getCanonicalKey(roomId);
+    if (!this.roomDoubts.has(key)) {
+      this.roomDoubts.set(key, []);
+    }
+    const list = this.roomDoubts.get(key)!;
+    list.unshift(doubt);
+    if (list.length > 200) {
+      list.pop();
+    }
+    const meta = this.getRoomMeta(roomId);
+    if (meta?.roomCode) {
+      this.roomDoubts.set(meta.roomCode.toUpperCase(), list);
+    }
+  }
+
+  // Retrieve room Doubt Board items
+  public getDoubts(roomId: string): DoubtItem[] {
+    if (!roomId) return [];
+    const key = this.getCanonicalKey(roomId);
+    let doubts = this.roomDoubts.get(key);
+    if (!doubts) {
+      const meta = this.getRoomMeta(roomId);
+      if (meta?.id && this.roomDoubts.has(meta.id)) {
+        doubts = this.roomDoubts.get(meta.id);
+      } else if (meta?.roomCode && this.roomDoubts.has(meta.roomCode.toUpperCase())) {
+        doubts = this.roomDoubts.get(meta.roomCode.toUpperCase());
+      }
+    }
+    return doubts ? [...doubts] : [];
+  }
+
+  // Toggle doubt resolution status (author or host)
+  public toggleResolveDoubt(
+    roomId: string,
+    doubtId: string,
+    actor: { id: string; name: string },
+    isHost: boolean
+  ): DoubtItem | null {
+    const key = this.getCanonicalKey(roomId);
+    const list = this.roomDoubts.get(key);
+    if (!list) return null;
+
+    const item = list.find((d) => d.id === doubtId);
+    if (!item) return null;
+
+    if (!isHost && item.author.id !== actor.id) {
+      return null;
+    }
+
+    if (item.status === "resolved") {
+      item.status = "pending";
+      item.resolvedAt = null;
+      item.resolvedBy = null;
+    } else {
+      item.status = "resolved";
+      item.resolvedAt = new Date().toISOString();
+      item.resolvedBy = { id: actor.id, name: actor.name };
+    }
+
+    return item;
+  }
+
+  // Delete a doubt item (author or host)
+  public deleteDoubt(roomId: string, doubtId: string, actorId: string, isHost: boolean): boolean {
+    const key = this.getCanonicalKey(roomId);
+    const list = this.roomDoubts.get(key);
+    if (!list) return false;
+
+    const idx = list.findIndex((d) => d.id === doubtId);
+    if (idx === -1) return false;
+
+    const item = list[idx]!;
+    if (!isHost && item.author.id !== actorId) {
+      return false;
+    }
+
+    list.splice(idx, 1);
+    return true;
+  }
+
+  // Record a unique user attending a room (persists after peers leave or room ends)
+  public recordAttendance(roomId: string, attendee: RoomAttendee): void {
+    if (!roomId || !attendee?.userId) return;
+    const key = this.getCanonicalKey(roomId);
+    if (!this.roomAttendance.has(key)) {
+      this.roomAttendance.set(key, new Map());
+    }
+    const map = this.roomAttendance.get(key)!;
+    const existing = map.get(attendee.userId);
+    map.set(attendee.userId, {
+      userId: attendee.userId,
+      name: attendee.name || existing?.name || "Collaborator",
+      avatar: attendee.avatar || existing?.avatar,
+      joinedAt: existing?.joinedAt || attendee.joinedAt || new Date().toISOString(),
+      isHost: Boolean(existing?.isHost || attendee.isHost),
+    });
+
+    const meta = this.getRoomMeta(roomId);
+    if (meta?.roomCode) {
+      this.roomAttendance.set(meta.roomCode.toUpperCase(), map);
+    }
+  }
+
+  // Retrieve unique attendees who joined a room (host first, then join order)
+  public getAttendance(roomId: string): RoomAttendee[] {
+    if (!roomId) return [];
+    const key = this.getCanonicalKey(roomId);
+    let map = this.roomAttendance.get(key);
+    if (!map) {
+      const meta = this.getRoomMeta(roomId);
+      if (meta?.id && this.roomAttendance.has(meta.id)) {
+        map = this.roomAttendance.get(meta.id);
+      } else if (meta?.roomCode && this.roomAttendance.has(meta.roomCode.toUpperCase())) {
+        map = this.roomAttendance.get(meta.roomCode.toUpperCase());
+      }
+    }
+    if (!map) return [];
+    return Array.from(map.values()).sort((a, b) => {
+      if (Boolean(a.isHost) !== Boolean(b.isHost)) return a.isHost ? -1 : 1;
+      return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
+    });
   }
 }
 

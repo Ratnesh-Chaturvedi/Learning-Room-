@@ -5,6 +5,9 @@ import RoomHeader from '../components/room/RoomHeader';
 import VideoGalleryModal from '../components/room/VideoGalleryModal';
 import ParticipantsModal from '../components/room/ParticipantsModal';
 import SideChat from '../components/chat/SideChat';
+import StudyToolsPanel from '../components/room/StudyToolsPanel';
+import RoomPomodoro from '../components/room/RoomPomodoro';
+import GoalCelebrationToasts from '../components/room/GoalCelebrationToasts';
 import { RoomProvider, useRoom } from '../context/RoomContext';
 
 /**
@@ -282,6 +285,11 @@ function RoomView() {
     isChatOpen,
     setIsChatOpen,
     chatMessages,
+    floatingReactions,
+    roomTimer,
+    isDoubtBoardOpen,
+    openToolsTab,
+    pendingDoubtCount,
     isVideoGalleryOpen,
     setIsVideoGalleryOpen,
     roomTheme,
@@ -353,6 +361,10 @@ function RoomView() {
 
   // LIVE ROOM TERMINATION OVERLAY
   if (isRoomTerminated) {
+    const joinedUsers = Array.isArray(terminationInfo?.joinedUsers)
+      ? terminationInfo.joinedUsers
+      : [];
+
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
         <div className="absolute w-96 h-96 rounded-full bg-rose-500/10 blur-3xl pointer-events-none" />
@@ -376,6 +388,50 @@ function RoomView() {
               All members have been disconnected from the live room.
             </p>
           </div>
+
+          {/* Post-termination attendance summary visible to the host */}
+          {isHost && joinedUsers.length > 0 && (
+            <div className="text-left rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-secondary)]/60 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[var(--color-text-primary)]">
+                  Users Joined This Room
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#543FE3]/15 text-[#543FE3] dark:text-[#B6A8FF]">
+                  {joinedUsers.length} {joinedUsers.length === 1 ? 'user' : 'users'}
+                </span>
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                {joinedUsers.map((attendee, idx) => (
+                  <div
+                    key={attendee.userId || idx}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)]/70"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {attendee.avatar ? (
+                        <img
+                          src={attendee.avatar}
+                          alt={attendee.name}
+                          className="w-6 h-6 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-6 h-6 rounded-full bg-[#543FE3] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {(attendee.name || 'U').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                        {attendee.name || 'Collaborator'}
+                      </span>
+                    </div>
+                    {attendee.isHost && (
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                        Host
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="pt-2">
             <button
@@ -630,6 +686,25 @@ function RoomView() {
             </RoomErrorBoundary>
           </div>
 
+          {/* Tool 2: Break-time Pending Doubts Callout Pill */}
+          {roomTimer?.mode === 'break' &&
+            roomTimer?.isRunning &&
+            pendingDoubtCount > 0 &&
+            !isDoubtBoardOpen && (
+              <button
+                type="button"
+                data-tools-toggle="true"
+                onClick={() => openToolsTab?.('doubts')}
+                className="absolute top-14 sm:top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-lg transition-all cursor-pointer animate-in fade-in"
+              >
+                <span>☕ Break Time</span>
+                <span className="opacity-85">•</span>
+                <span>
+                  {pendingDoubtCount} open {pendingDoubtCount === 1 ? 'doubt' : 'doubts'}
+                </span>
+              </button>
+            )}
+
           {/* Open chat button */}
           {!isChatOpen && (
             <button
@@ -671,6 +746,36 @@ function RoomView() {
 
       {/* Live chat sidebar */}
       <SideChat floating={true} />
+
+      {/* Background Pomodoro Timer tick, chime & sprint check-in modal */}
+      <RoomPomodoro monitorOnly />
+
+      {/* Unified Single Study Tools Panel (Timer, Doubts, Status, Goals) */}
+      <StudyToolsPanel />
+
+      {/* Tool 4: Goal Celebration Toasts */}
+      <GoalCelebrationToasts />
+
+      {/* Tool 4 & Chat Floating Reactions Overlay (pointer-events-none) */}
+      {floatingReactions.length > 0 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[100003] pointer-events-none overflow-hidden"
+        >
+          {floatingReactions.map((reaction) => (
+            <span
+              key={reaction.id}
+              style={{
+                left: `${reaction.startX ?? 50}%`,
+                bottom: '88px',
+              }}
+              className="absolute text-3xl select-none animate-reaction-float"
+            >
+              {reaction.emoji}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

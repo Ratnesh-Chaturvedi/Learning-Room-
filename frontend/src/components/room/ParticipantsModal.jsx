@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useRoom } from '../../context/RoomContext';
+import DeskStatusMenu from './DeskStatusMenu';
 
 // Room participants roster and host moderation modal
 export default function ParticipantsModal() {
@@ -18,6 +19,7 @@ export default function ParticipantsModal() {
     isVideoOn,
     isHandRaised,
     isScreenSharing,
+    deskStatus,
   } = useRoom();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -158,11 +160,17 @@ export default function ParticipantsModal() {
                     </>
                   )}
                 </div>
+                {deskStatus && (
+                  <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
+                    {deskStatus}
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Quick Status Icons */}
             <div className="flex items-center gap-1.5 shrink-0 text-xs">
+              <DeskStatusMenu compact />
               {isHandRaised && (
                 <span title="Hand Raised" className="text-amber-500">
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -227,6 +235,11 @@ export default function ParticipantsModal() {
                       </>
                     )}
                   </div>
+                  {peer.deskStatus && (
+                    <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                      {peer.deskStatus}
+                    </div>
+                  )}
                 </div>
               </div>
 
