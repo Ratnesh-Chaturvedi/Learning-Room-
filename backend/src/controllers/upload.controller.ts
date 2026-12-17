@@ -6,7 +6,7 @@ import { CloudinaryService } from "../services/cloudinary.service.ts";
 
 /**
  * Uploads an arbitrary image to Cloudinary.
- * Accepts multipart/form-data (field: 'image' or 'file') or JSON body ({ image: "data:image/..." }).
+ * Accepts multipart/form-data (field: 'image') or JSON body ({ image: "data:image/..." }).
  * Route: POST /api/v1/upload/image
  */
 export const uploadImage = asyncHandler(async (req: Request, res: Response) => {

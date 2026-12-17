@@ -1,54 +1,25 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { goalApi } from '../../api/goal.api';
+import { useCachedResource } from '../../hooks/useCachedResource';
 
 export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
-  const [goals, setGoals] = useState(() => goalApi.peekGoals('all')?.data?.goals || []);
-  const [isLoading, setIsLoading] = useState(() => !goalApi.peekGoals('all'));
+  const {
+    data: goals,
+    setData: setGoals,
+    isLoading,
+    reload: fetchGoals,
+  } = useCachedResource({
+    peek: () => goalApi.peekGoals('all'),
+    subscribe: (listener) => goalApi.subscribeGoals('all', listener),
+    fetcher: (opts) => goalApi.getGoals('all', opts),
+    extract: (res) => res?.data?.goals || [],
+  });
+
   const [newTitle, setNewTitle] = useState('');
   const [newTarget, setNewTarget] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'active' | 'completed'
   const [showAddForm, setShowAddForm] = useState(false);
-
-  const fetchGoals = useCallback(async (force = false) => {
-    try {
-      const response = await goalApi.getGoals('all', { force });
-      setGoals(response.data?.goals || []);
-    } catch (err) {
-      console.error('[Goals] Failed to fetch goals:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let ignore = false;
-    const unsub = goalApi.subscribeGoals('all', (res) => {
-      if (!ignore && res?.data?.goals) {
-        setGoals(res.data.goals);
-      }
-    });
-
-    const load = async () => {
-      try {
-        const response = await goalApi.getGoals('all');
-        if (!ignore) {
-          setGoals(response.data?.goals || []);
-        }
-      } catch (err) {
-        console.error('[Goals] Failed to fetch goals:', err);
-      } finally {
-        if (!ignore) {
-          setIsLoading(false);
-        }
-      }
-    };
-    load();
-    return () => {
-      ignore = true;
-      unsub();
-    };
-  }, []);
 
   const handleAddGoal = async (e) => {
     if (e) e.preventDefault();
@@ -172,13 +143,13 @@ export default function GoalsWidget({ variant = 'todo', onOpenCreateRoom }) {
     }
   };
 
-  const filteredGoals = goals.filter((g) => {
-    if (activeTab === 'active') return !g.completed;
-    if (activeTab === 'completed') return g.completed;
-    return true;
-  });
+  const filteredGoals = useMemo(() => {
+    if (activeTab === 'active') return goals.filter((g) => !g.completed);
+    if (activeTab === 'completed') return goals.filter((g) => g.completed);
+    return goals;
+  }, [goals, activeTab]);
 
-  const completedCount = goals.filter((g) => g.completed).length;
+  const completedCount = useMemo(() => goals.filter((g) => g.completed).length, [goals]);
   const totalCount = goals.length;
   const overallPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { Server, Socket } from "socket.io";
 import { roomStateManager } from "../state/roomState.manager.ts";
+import { rejectIfBannedSocket } from "../utils/roomAuth.ts";
 import type {
   SendChatMessagePayload,
   ChatMessage,
@@ -19,16 +20,7 @@ export const registerChatHandlers = (io: Server, socket: Socket) => {
     const authUser = socket.data?.user;
     const peer = roomStateManager.getPeer(canonicalId, socket.id);
     const userId = socket.data?.userId || authUser?.id || peer?.userId;
-
-    // Security Gate: Reject chat messages from kicked/banned users immediately
-    if (roomStateManager.isUserBanned(canonicalId, userId, socket.id)) {
-      socket.emit("room:kicked", {
-        roomId: canonicalCode || canonicalId,
-        reason: "You were removed from this meeting by the host.",
-      });
-      socket.disconnect(true);
-      return;
-    }
+    if (rejectIfBannedSocket(socket, canonicalId, canonicalCode, userId)) return;
 
     const message: ChatMessage = {
       id: crypto.randomUUID(),

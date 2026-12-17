@@ -18,12 +18,8 @@ export const registerPresenceHandlers = (io: Server, socket: Socket): void => {
         ? payload.status.trim().slice(0, MAX_STATUS_LENGTH)
         : "";
 
-    const updated = roomStateManager.updatePeerDeskStatus(
-      ctx.canonicalId,
-      socket.id,
-      cleanStatus
-    );
-    if (!updated) return;
+    // Update active peer record if present; still broadcast for admitted fallback sockets
+    roomStateManager.updatePeerDeskStatus(ctx.canonicalId, socket.id, cleanStatus);
 
     io.to(ctx.targetRooms).emit("user:status_update", {
       roomId: ctx.canonicalId,

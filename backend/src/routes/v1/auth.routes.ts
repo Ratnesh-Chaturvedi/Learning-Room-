@@ -21,7 +21,7 @@ router.post("/google", googleCredentialLogin);
 // 3. Quick Dev Mode Login
 router.post("/dev-login", devLogin);
 
-// 3. User Session & Profile
+// 4. User Session & Profile
 router.get("/me", authenticate, getCurrentUser);
 router.post("/logout", logout);
 

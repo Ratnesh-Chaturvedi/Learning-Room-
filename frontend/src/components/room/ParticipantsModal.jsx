@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useRoom } from '../../context/RoomContext';
 import DeskStatusMenu from './DeskStatusMenu';
+import UserAvatar from '../common/UserAvatar';
+import { MembersIcon, HandRaiseIcon, ScreenShareIcon, MicIcon } from '../common/Icons';
 
 // Room participants roster and host moderation modal
 export default function ParticipantsModal() {
@@ -49,12 +51,7 @@ export default function ParticipantsModal() {
         <div className="px-5 py-3 sm:py-4 border-b border-[var(--color-border)] flex items-center justify-between bg-[var(--color-surface-secondary)]/50 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-[#543FE3]/10 dark:bg-[#543FE3]/25 text-[#543FE3] flex items-center justify-center text-sm font-bold">
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
+              <MembersIcon className="w-4 h-4" />
             </div>
             <div>
               <h3 className="font-heading font-extrabold text-sm text-[var(--color-text-primary)] flex items-center gap-2">
@@ -121,17 +118,12 @@ export default function ParticipantsModal() {
           <div className="p-2.5 rounded-xl hover:bg-[var(--color-surface-secondary)]/50 transition-colors flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="relative shrink-0">
-                {currentUser?.avatar ? (
-                  <img
-                    src={currentUser.avatar}
-                    alt={currentUser?.name || 'You'}
-                    className="w-9 h-9 rounded-full object-cover ring-2 ring-[#543FE3]/40"
-                  />
-                ) : (
-                  <div className="w-9 h-9 rounded-full bg-[#543FE3] text-white text-xs font-bold flex items-center justify-center">
-                    {(currentUser?.name || 'Y').charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar
+                  src={currentUser?.avatar}
+                  name={currentUser?.name || 'You'}
+                  className="w-9 h-9 rounded-full ring-2 ring-[#543FE3]/40"
+                  fallbackBg="bg-[#543FE3] text-white font-bold"
+                />
                 <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[var(--color-surface)]" />
               </div>
 
@@ -173,21 +165,12 @@ export default function ParticipantsModal() {
               <DeskStatusMenu compact />
               {isHandRaised && (
                 <span title="Hand Raised" className="text-amber-500">
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0" />
-                    <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2" />
-                    <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8" />
-                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-                  </svg>
+                  <HandRaiseIcon className="w-3.5 h-3.5" />
                 </span>
               )}
               {isScreenSharing && (
                 <span title="Sharing Screen" className="text-[#543FE3]">
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                    <line x1="8" y1="21" x2="16" y2="21" />
-                    <line x1="12" y1="17" x2="12" y2="21" />
-                  </svg>
+                  <ScreenShareIcon className="w-3.5 h-3.5" />
                 </span>
               )}
             </div>
@@ -201,17 +184,12 @@ export default function ParticipantsModal() {
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="relative shrink-0">
-                  {peer.avatar ? (
-                    <img
-                      src={peer.avatar}
-                      alt={peer.name}
-                      className="w-9 h-9 rounded-full object-cover ring-2 ring-[var(--color-border)]"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-[#3B82F6] text-white text-xs font-bold flex items-center justify-center">
-                      {(peer.name || 'C').charAt(0).toUpperCase()}
-                    </div>
-                  )}
+                  <UserAvatar
+                    src={peer.avatar}
+                    name={peer.name || 'Collaborator'}
+                    className="w-9 h-9 rounded-full ring-2 ring-[var(--color-border)]"
+                    fallbackBg="bg-[#3B82F6] text-white font-bold"
+                  />
                   <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[var(--color-surface)]" />
                 </div>
 
@@ -247,21 +225,12 @@ export default function ParticipantsModal() {
               <div className="flex items-center gap-2 shrink-0">
                 {peer.isHandRaised && (
                   <span title="Hand Raised" className="text-amber-500">
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0" />
-                      <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2" />
-                      <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8" />
-                      <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-                    </svg>
+                    <HandRaiseIcon className="w-3.5 h-3.5" />
                   </span>
                 )}
                 {peer.isScreenSharing && (
                   <span title="Presenting Screen" className="text-[#543FE3]">
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                      <line x1="8" y1="21" x2="16" y2="21" />
-                      <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
+                    <ScreenShareIcon className="w-3.5 h-3.5" />
                   </span>
                 )}
 
@@ -273,13 +242,7 @@ export default function ParticipantsModal() {
                     className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--color-surface-secondary)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-[11px] font-semibold border border-[var(--color-border)] transition-all cursor-pointer"
                     title={`Mute ${peer.name}'s microphone`}
                   >
-                    <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                      <line x1="2" y1="2" x2="22" y2="22" />
-                      <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
-                      <path d="M5 10v2a7 7 0 0 0 12 5" />
-                      <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
-                      <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
-                    </svg>
+                    <MicIcon muted className="w-3 h-3" />
                     <span>Mute</span>
                   </button>
                 )}

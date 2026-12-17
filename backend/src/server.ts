@@ -1,6 +1,6 @@
 import http from "node:http";
 import { Server as SocketIOServer } from "socket.io";
-import app from "./app.ts";
+import app, { isOriginAllowed } from "./app.ts";
 import prisma from "./config/db.ts";
 import { env } from "./config/env.ts";
 import { initSocketServer } from "./sockets/index.ts";
@@ -8,24 +8,11 @@ import { initSocketServer } from "./sockets/index.ts";
 // Create HTTP server
 const server = http.createServer(app);
 
-// Initialize Socket.io with production CORS & WebRTC transport settings
-export const io = new SocketIOServer(server, {
+// Initialize Socket.io with shared production CORS & WebRTC transport settings
+const io = new SocketIOServer(server, {
   cors: {
     origin: (requestOrigin, callback) => {
-      if (!requestOrigin || env.NODE_ENV !== "production") {
-        return callback(null, true);
-      }
-      const allowedOrigins = [
-        env.CLIENT_URL,
-        "http://localhost:3000",
-        "http://localhost:5173",
-      ].filter(Boolean);
-
-      if (
-        allowedOrigins.includes(requestOrigin) ||
-        requestOrigin.includes("localhost") ||
-        requestOrigin.includes("127.0.0.1")
-      ) {
+      if (isOriginAllowed(requestOrigin)) {
         return callback(null, true);
       }
       return callback(new Error("Socket connection rejected by CORS"), false);

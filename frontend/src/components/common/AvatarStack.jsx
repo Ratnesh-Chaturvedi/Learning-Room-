@@ -1,5 +1,6 @@
 import React from 'react';
 import { ratneshAvatar } from '../../assets';
+import UserAvatar from './UserAvatar';
 
 // User avatar cluster with initials, count badge, and Tool 3 Desk Status hover tooltips
 export default function AvatarStack({
@@ -17,15 +18,9 @@ export default function AvatarStack({
   onClick,
   title,
 }) {
-  const sizeClasses = size === 'sm' ? 'w-5 h-5 text-[9px]' : 'w-6 h-6 text-[10px]';
-
-  const defaultAvatars = [
-    { label: 'A', bg: 'bg-purple-200 text-purple-700' },
-    { label: 'R', bg: 'bg-amber-200 text-amber-700' },
-    { label: 'S', bg: 'bg-emerald-200 text-emerald-700' },
-  ];
-
-  const items = Array.isArray(avatars) ? avatars : defaultAvatars;
+  const sizeClasses = size === 'sm' ? 'w-5 h-5' : 'w-6 h-6';
+  const textSize = size === 'sm' ? 'text-[9px]' : 'text-[10px]';
+  const items = Array.isArray(avatars) ? avatars : [];
 
   const renderBadgeDot = (status) => {
     if (!status) return null;
@@ -50,19 +45,13 @@ export default function AvatarStack({
           className="relative group"
           title={leadStatus ? `${leadAlt} • ${leadStatus}` : leadAlt}
         >
-          {leadAvatar ? (
-            <img
-              src={leadAvatar}
-              alt={leadAlt}
-              className={`${sizeClasses} rounded-full ring-2 ring-[var(--color-surface)] object-cover shadow-xs`}
-            />
-          ) : (
-            <div
-              className={`${sizeClasses} rounded-full bg-[#543FE3] text-white ring-2 ring-[var(--color-surface)] flex items-center justify-center font-bold shadow-xs`}
-            >
-              {(leadAlt || 'Y').charAt(0).toUpperCase()}
-            </div>
-          )}
+          <UserAvatar
+            src={leadAvatar}
+            name={leadAlt || 'Y'}
+            className={`${sizeClasses} rounded-full ring-2 ring-[var(--color-surface)] shadow-xs`}
+            fallbackBg="bg-[#543FE3] text-white font-bold"
+            textSize={textSize}
+          />
           {renderBadgeDot(leadStatus)}
         </div>
       )}
@@ -76,21 +65,14 @@ export default function AvatarStack({
 
         return (
           <div key={av.id || av.socketId || idx} className="relative group" title={tooltip}>
-            {av.avatar ? (
-              <img
-                src={av.avatar}
-                alt={displayName}
-                className={`${sizeClasses} rounded-full ring-2 ring-[var(--color-surface)] object-cover shadow-xs`}
-              />
-            ) : (
-              <div
-                className={`${sizeClasses} rounded-full ring-2 ring-[var(--color-surface)] flex items-center justify-center font-bold shadow-xs ${
-                  av.bg || 'bg-[#3B82F6] text-white'
-                }`}
-              >
-                {av.label || displayName.charAt(0).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              src={av.avatar}
+              name={av.label || displayName}
+              alt={displayName}
+              className={`${sizeClasses} rounded-full ring-2 ring-[var(--color-surface)] shadow-xs`}
+              fallbackBg={`${av.bg || 'bg-[#3B82F6] text-white'} font-bold`}
+              textSize={textSize}
+            />
             {renderBadgeDot(statusText)}
           </div>
         );

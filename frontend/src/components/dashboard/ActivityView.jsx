@@ -1,11 +1,15 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { userApi } from '../../api/user.api';
+import { useCachedResource } from '../../hooks/useCachedResource';
+import UserAvatar from '../common/UserAvatar';
 import GoalsWidget from './GoalsWidget';
 import {
   goldMedal,
   burstLines,
 } from '../../assets';
+
+const FILTER_BUTTONS = ['Full History', 'Created', 'Joined', 'Completed'];
 
 export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
   const { user } = useAuth();
@@ -13,82 +17,44 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
   const [activeFilter, setActiveFilter] = useState('Full History');
   const [timeFilter, setTimeFilter] = useState('This week');
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
-  const [rooms, setRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
-  const [isLoading, setIsLoading] = useState(() => !userApi.peekMyRooms('all'));
-  const [errorMessage, setErrorMessage] = useState('');
 
-  const filterButtons = ['Full History', 'Created', 'Joined', 'Completed'];
+  const {
+    data: rooms,
+    isLoading,
+    errorMessage,
+  } = useCachedResource({
+    peek: () => userApi.peekMyRooms('all'),
+    subscribe: (listener) => userApi.subscribeMyRooms('all', listener),
+    fetcher: (opts) => userApi.getMyRooms('all', opts),
+    extract: (res) => res?.data?.rooms || [],
+  });
 
-  // Fetch real rooms and activity data (uses shared cache for instant tab switches)
-  useEffect(() => {
-    let isMounted = true;
-    const cached = userApi.peekMyRooms('all');
-    const unsub = userApi.subscribeMyRooms('all', (res) => {
-      if (isMounted && res?.data?.rooms) {
-        setRooms(res.data.rooms);
-      }
-    });
+  // Partitioned room sets derived in a single pass
+  const { createdRooms, joinedRooms, completedRooms, upcomingRooms } = useMemo(() => {
+    const created = [];
+    const joined = [];
+    const completed = [];
+    const upcoming = [];
 
-    const fetchActivityData = async () => {
-      if (!cached) {
-        setIsLoading(true);
-      }
-      setErrorMessage('');
-      try {
-        const response = await userApi.getMyRooms('all');
-        if (isMounted) {
-          const userRooms = response.data?.rooms || [];
-          setRooms(userRooms);
-        }
-      } catch (err) {
-        if (isMounted && !cached) {
-          console.error('[Activity] Error fetching activity data:', err);
-          setErrorMessage(err.message || 'Unable to load real activity data.');
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    };
+    for (const r of rooms) {
+      if (r.creatorId === user?.id) created.push(r);
+      else joined.push(r);
 
-    fetchActivityData();
+      if (r.status === 'ENDED') completed.push(r);
+      else if (r.status === 'SCHEDULED') upcoming.push(r);
+    }
 
-    return () => {
-      isMounted = false;
-      unsub();
-    };
-  }, []);
+    upcoming.sort((a, b) => new Date(a.scheduledAt || a.createdAt) - new Date(b.scheduledAt || b.createdAt));
+    return { createdRooms: created, joinedRooms: joined, completedRooms: completed, upcomingRooms: upcoming };
+  }, [rooms, user?.id]);
 
   // Filtered rooms based on user selection
   const filteredRooms = useMemo(() => {
-    if (activeFilter === 'Created') {
-      return rooms.filter((r) => r.creatorId === user?.id);
-    }
-    if (activeFilter === 'Joined') {
-      return rooms.filter((r) => r.creatorId !== user?.id);
-    }
-    if (activeFilter === 'Completed') {
-      return rooms.filter((r) => r.status === 'ENDED');
-    }
+    if (activeFilter === 'Created') return createdRooms;
+    if (activeFilter === 'Joined') return joinedRooms;
+    if (activeFilter === 'Completed') return completedRooms;
     return rooms;
-  }, [rooms, activeFilter, user?.id]);
-
-  // Upcoming scheduled rooms
-  const upcomingRooms = useMemo(() => {
-    return rooms
-      .filter((r) => r.status === 'SCHEDULED')
-      .sort((a, b) => new Date(a.scheduledAt || a.createdAt) - new Date(b.scheduledAt || b.createdAt));
-  }, [rooms]);
-
-  // Derived real metrics
-  const completedRooms = useMemo(() => {
-    return rooms.filter((r) => r.status === 'ENDED');
-  }, [rooms]);
-
-  const createdRooms = useMemo(() => {
-    return rooms.filter((r) => r.creatorId === user?.id);
-  }, [rooms, user?.id]);
+  }, [rooms, createdRooms, joinedRooms, completedRooms, activeFilter]);
 
   // Total collaboration/study duration in seconds
   const totalDurationSeconds = useMemo(() => {
@@ -185,7 +151,7 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
   };
 
   // Dynamic achievement badges based on real activity
-  const achievements = [
+  const achievements = useMemo(() => [
     {
       id: 'first-room',
       title: 'First Step',
@@ -218,7 +184,7 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
       color: '#10B981',
       bgColor: '#ECFDF5',
     },
-  ];
+  ], [rooms.length, createdRooms.length, completedRooms.length, uniquePeersCount]);
 
   const userName = user?.name ? user.name.split(' ')[0] : 'Collaborator';
 
@@ -291,7 +257,7 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
 
             {/* Right: 4 Pill Filter Buttons */}
             <div className="flex items-center gap-2 flex-wrap justify-center md:justify-end">
-              {filterButtons.map((btn) => {
+              {FILTER_BUTTONS.map((btn) => {
                 const isActive = activeFilter === btn;
                 return (
                   <button
@@ -421,22 +387,23 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
                             {/* Participant Avatars */}
                             <div className="flex items-center -space-x-1.5 flex-shrink-0">
                               {participantsList.slice(0, 3).map((p, pIdx) => (
-                                <div
+                                <UserAvatar
                                   key={p.id || pIdx}
-                                  className="w-6 h-6 rounded-full bg-[#543FE3] text-white ring-2 ring-white dark:ring-[#242732] flex items-center justify-center text-[10px] font-bold overflow-hidden"
+                                  src={p.avatar}
+                                  name={p.name || 'User'}
                                   title={p.name || 'Participant'}
-                                >
-                                  {p.avatar ? (
-                                    <img src={p.avatar} alt={p.name} className="w-full h-full object-cover" />
-                                  ) : (
-                                    (p.name ? p.name.charAt(0).toUpperCase() : 'U')
-                                  )}
-                                </div>
+                                  className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
+                                  fallbackBg="bg-[#543FE3] text-white font-bold"
+                                  textSize="text-[10px]"
+                                />
                               ))}
                               {participantsList.length === 0 && (
-                                <div className="w-6 h-6 rounded-full bg-[#543FE3] text-white ring-2 ring-white dark:ring-[#242732] flex items-center justify-center text-[10px] font-bold">
-                                  {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
-                                </div>
+                                <UserAvatar
+                                  name={user?.name || 'User'}
+                                  className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
+                                  fallbackBg="bg-[#543FE3] text-white font-bold"
+                                  textSize="text-[10px]"
+                                />
                               )}
                               {participantsList.length > 3 && (
                                 <div className="w-6 h-6 rounded-full bg-gray-200 dark:bg-gray-700 ring-2 ring-white dark:ring-[#242732] flex items-center justify-center text-[9px] font-bold text-gray-600 dark:text-gray-300">

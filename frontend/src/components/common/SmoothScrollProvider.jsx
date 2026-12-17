@@ -1,10 +1,5 @@
-import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
-
-// Smooth scroll context and hook
-const SmoothScrollContext = createContext(null);
-
-export const useLenis = () => useContext(SmoothScrollContext);
 
 // Exponential easing function
 const defaultEasing = (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t));
@@ -441,7 +436,6 @@ class BuiltinLenisEngine {
  * - Exposes window.lenis and useLenis() context
  */
 export default function SmoothScrollProvider({ children }) {
-  const [lenisInstance, setLenisInstance] = useState(null);
   const lenisRef = useRef(null);
   const location = useLocation();
 
@@ -489,7 +483,6 @@ export default function SmoothScrollProvider({ children }) {
 
       if (isMounted && instance) {
         lenisRef.current = instance;
-        setLenisInstance(instance);
         window.lenis = instance;
       }
     }
@@ -574,9 +567,5 @@ export default function SmoothScrollProvider({ children }) {
     };
   }, [handleAnchorClick]);
 
-  return (
-    <SmoothScrollContext.Provider value={lenisInstance}>
-      {children}
-    </SmoothScrollContext.Provider>
-  );
+  return children;
 }

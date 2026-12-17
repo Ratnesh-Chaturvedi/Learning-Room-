@@ -4,7 +4,6 @@ import React, { useRef, useEffect } from 'react';
 export default function ChatMessageList({
   messages,
   isTyping,
-  messagesEndRef,
   customHeightClass = 'h-[340px] max-h-[50vh]',
 }) {
   const containerRef = useRef(null);
@@ -61,8 +60,6 @@ export default function ChatMessageList({
           <span>Teammate is typing...</span>
         </div>
       )}
-
-      <div ref={messagesEndRef} />
     </div>
   );
 }

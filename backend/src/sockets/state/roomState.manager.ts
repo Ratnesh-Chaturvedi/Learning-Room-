@@ -38,15 +38,24 @@ class RoomStateManager {
   // Map of canonicalRoomId -> Set of kicked/banned user identifiers (userId or socketId)
   private bannedUsers: Map<string, Set<string>> = new Map();
 
-  // Cache room metadata
+  // Cache room metadata across canonical UUID (any casing) and roomCode aliases
   public setRoomMeta(key: string, meta: RoomMeta): void {
     if (!key) return;
-    this.roomMetaCache.set(key, meta);
-    if (meta.id) this.roomMetaCache.set(meta.id, meta);
-    if (meta.roomCode) {
-      this.roomMetaCache.set(meta.roomCode, meta);
-      this.roomMetaCache.set(meta.roomCode.toUpperCase(), meta);
+    const cleanKey = key.trim();
+    const registerAlias = (alias?: string) => {
+      if (!alias) return;
+      const cleanAlias = alias.trim();
+      if (!cleanAlias) return;
+      this.roomMetaCache.set(cleanAlias, meta);
+      this.roomMetaCache.set(cleanAlias.toUpperCase(), meta);
+      this.roomMetaCache.set(cleanAlias.toLowerCase(), meta);
+    };
 
+    registerAlias(cleanKey);
+    registerAlias(meta.id);
+    registerAlias(meta.roomCode);
+
+    if (meta.roomCode) {
       // Merge and bridge states if room was joined using roomCode before meta was resolved
       const codeKey = meta.roomCode.toUpperCase();
       if (meta.id && meta.id !== codeKey) {
@@ -125,13 +134,14 @@ class RoomStateManager {
     }
   }
 
-  // Get cached room metadata
+  // Get cached room metadata (case-insensitive across UUID and roomCode)
   public getRoomMeta(roomIdOrCode: string): RoomMeta | undefined {
     if (!roomIdOrCode) return undefined;
     const clean = roomIdOrCode.trim();
     return (
       this.roomMetaCache.get(clean) ||
-      this.roomMetaCache.get(clean.toUpperCase())
+      this.roomMetaCache.get(clean.toUpperCase()) ||
+      this.roomMetaCache.get(clean.toLowerCase())
     );
   }
 
@@ -203,7 +213,11 @@ class RoomStateManager {
   public isRoomEnded(roomIdOrCode: string): boolean {
     if (!roomIdOrCode) return false;
     const cleanKey = roomIdOrCode.trim();
-    if (this.endedRooms.has(cleanKey) || this.endedRooms.has(cleanKey.toUpperCase())) {
+    if (
+      this.endedRooms.has(cleanKey) ||
+      this.endedRooms.has(cleanKey.toUpperCase()) ||
+      this.endedRooms.has(cleanKey.toLowerCase())
+    ) {
       return true;
     }
     const meta = this.getRoomMeta(cleanKey);
@@ -252,19 +266,38 @@ class RoomStateManager {
     return Array.from(roomPeers.values());
   }
 
+  // Helper to resolve values stored across canonical ID or roomCode aliases
+  private getByRoomAliases<T>(map: Map<string, T>, roomId: string): T | undefined {
+    if (!roomId) return undefined;
+    const clean = roomId.trim();
+    const key = this.getCanonicalKey(clean);
+    const meta = this.getRoomMeta(clean);
+    return (
+      map.get(key) ??
+      (meta?.id ? map.get(meta.id) : undefined) ??
+      (meta?.roomCode ? map.get(meta.roomCode.toUpperCase()) : undefined) ??
+      map.get(clean) ??
+      map.get(clean.toLowerCase()) ??
+      map.get(clean.toUpperCase())
+    );
+  }
+
+  // Helper to keep canonical ID and roomCode alias entries pointing to the same value
+  private setByRoomAliases<T>(map: Map<string, T>, roomId: string, value: T): void {
+    const key = this.getCanonicalKey(roomId);
+    map.set(key, value);
+    const meta = this.getRoomMeta(roomId);
+    if (meta?.id && meta.id !== key) {
+      map.set(meta.id, value);
+    }
+    if (meta?.roomCode) {
+      map.set(meta.roomCode.toUpperCase(), value);
+    }
+  }
+
   // Helper to retrieve active peers map for canonical room ID or alias
   private getPeersMap(roomId: string): Map<string, PeerUser> | undefined {
-    const key = this.getCanonicalKey(roomId);
-    let map = this.rooms.get(key);
-    if (!map) {
-      const meta = this.getRoomMeta(roomId);
-      if (meta?.id && this.rooms.has(meta.id)) {
-        map = this.rooms.get(meta.id);
-      } else if (meta?.roomCode && this.rooms.has(meta.roomCode.toUpperCase())) {
-        map = this.rooms.get(meta.roomCode.toUpperCase());
-      }
-    }
-    return map;
+    return this.getByRoomAliases(this.rooms, roomId);
   }
 
   // Resolve canonical keys and channel aliases for multi-room event broadcasts
@@ -357,8 +390,9 @@ class RoomStateManager {
 
   // Check if socket is in waiting queue
   public isWaiting(roomId: string, socketId: string): boolean {
-    const key = this.getCanonicalKey(roomId);
-    return Boolean(this.waitingRooms.get(key)?.has(socketId));
+    if (this.getByRoomAliases(this.waitingRooms, roomId)?.has(socketId)) return true;
+    const mappedRoom = this.socketToRoom.get(socketId);
+    return Boolean(mappedRoom && this.waitingRooms.get(mappedRoom)?.has(socketId));
   }
 
   // Remove peer on disconnect or leave (cleans active and waiting queues)
@@ -394,7 +428,7 @@ class RoomStateManager {
       this.rooms.delete(roomId);
     }
 
-    const remainingPeers = roomPeers ? Array.from(roomPeers.values()) : [];
+    const remainingPeers = Array.from(roomPeers.values());
     return { roomId, removedPeer, wasWaiting: false, remainingPeers };
   }
 
@@ -508,40 +542,13 @@ class RoomStateManager {
 
   // Get room shared Pomodoro timer state
   public getRoomTimer(roomId: string): RoomTimerState | undefined {
-    if (!roomId) return undefined;
-    const canonicalKey = this.getCanonicalKey(roomId);
-    let timer = this.roomTimers.get(canonicalKey);
-    if (!timer) {
-      const meta = this.getRoomMeta(roomId);
-      if (meta?.id && this.roomTimers.has(meta.id)) {
-        timer = this.roomTimers.get(meta.id);
-      } else if (meta?.roomCode && this.roomTimers.has(meta.roomCode.toUpperCase())) {
-        timer = this.roomTimers.get(meta.roomCode.toUpperCase());
-      }
-    }
-    return timer;
+    return this.getByRoomAliases(this.roomTimers, roomId);
   }
 
   // Set or update room shared Pomodoro timer state
   public setRoomTimer(roomId: string, timer: RoomTimerState): void {
     if (!roomId) return;
-    const canonicalKey = this.getCanonicalKey(roomId);
-    this.roomTimers.set(canonicalKey, timer);
-    const meta = this.getRoomMeta(roomId);
-    if (meta?.roomCode) {
-      this.roomTimers.set(meta.roomCode.toUpperCase(), timer);
-    }
-  }
-
-  // Clear room shared Pomodoro timer
-  public clearRoomTimer(roomId: string): void {
-    if (!roomId) return;
-    const canonicalKey = this.getCanonicalKey(roomId);
-    this.roomTimers.delete(canonicalKey);
-    const meta = this.getRoomMeta(roomId);
-    if (meta?.roomCode) {
-      this.roomTimers.delete(meta.roomCode.toUpperCase());
-    }
+    this.setByRoomAliases(this.roomTimers, roomId, timer);
   }
 
   // Update peer desk status
@@ -554,34 +561,21 @@ class RoomStateManager {
 
   // Add a doubt to the room's Doubt Board (capped at 200 items)
   public addDoubt(roomId: string, doubt: DoubtItem): void {
-    const key = this.getCanonicalKey(roomId);
-    if (!this.roomDoubts.has(key)) {
-      this.roomDoubts.set(key, []);
-    }
-    const list = this.roomDoubts.get(key)!;
+    const list = this.getDoubtsList(roomId) || [];
+    this.setByRoomAliases(this.roomDoubts, roomId, list);
     list.unshift(doubt);
     if (list.length > 200) {
       list.pop();
     }
-    const meta = this.getRoomMeta(roomId);
-    if (meta?.roomCode) {
-      this.roomDoubts.set(meta.roomCode.toUpperCase(), list);
-    }
+  }
+
+  private getDoubtsList(roomId: string): DoubtItem[] | undefined {
+    return this.getByRoomAliases(this.roomDoubts, roomId);
   }
 
   // Retrieve room Doubt Board items
   public getDoubts(roomId: string): DoubtItem[] {
-    if (!roomId) return [];
-    const key = this.getCanonicalKey(roomId);
-    let doubts = this.roomDoubts.get(key);
-    if (!doubts) {
-      const meta = this.getRoomMeta(roomId);
-      if (meta?.id && this.roomDoubts.has(meta.id)) {
-        doubts = this.roomDoubts.get(meta.id);
-      } else if (meta?.roomCode && this.roomDoubts.has(meta.roomCode.toUpperCase())) {
-        doubts = this.roomDoubts.get(meta.roomCode.toUpperCase());
-      }
-    }
+    const doubts = this.getDoubtsList(roomId);
     return doubts ? [...doubts] : [];
   }
 
@@ -592,8 +586,7 @@ class RoomStateManager {
     actor: { id: string; name: string },
     isHost: boolean
   ): DoubtItem | null {
-    const key = this.getCanonicalKey(roomId);
-    const list = this.roomDoubts.get(key);
+    const list = this.getDoubtsList(roomId);
     if (!list) return null;
 
     const item = list.find((d) => d.id === doubtId);
@@ -618,8 +611,7 @@ class RoomStateManager {
 
   // Delete a doubt item (author or host)
   public deleteDoubt(roomId: string, doubtId: string, actorId: string, isHost: boolean): boolean {
-    const key = this.getCanonicalKey(roomId);
-    const list = this.roomDoubts.get(key);
+    const list = this.getDoubtsList(roomId);
     if (!list) return false;
 
     const idx = list.findIndex((d) => d.id === doubtId);
@@ -659,17 +651,7 @@ class RoomStateManager {
 
   // Retrieve unique attendees who joined a room (host first, then join order)
   public getAttendance(roomId: string): RoomAttendee[] {
-    if (!roomId) return [];
-    const key = this.getCanonicalKey(roomId);
-    let map = this.roomAttendance.get(key);
-    if (!map) {
-      const meta = this.getRoomMeta(roomId);
-      if (meta?.id && this.roomAttendance.has(meta.id)) {
-        map = this.roomAttendance.get(meta.id);
-      } else if (meta?.roomCode && this.roomAttendance.has(meta.roomCode.toUpperCase())) {
-        map = this.roomAttendance.get(meta.roomCode.toUpperCase());
-      }
-    }
+    const map = this.getByRoomAliases(this.roomAttendance, roomId);
     if (!map) return [];
     return Array.from(map.values()).sort((a, b) => {
       if (Boolean(a.isHost) !== Boolean(b.isHost)) return a.isHost ? -1 : 1;

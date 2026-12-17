@@ -2,6 +2,14 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 
+const EXCALIDRAW_UI_OPTIONS = {
+  canvasActions: {
+    loadScene: false,
+    export: { saveFileToDisk: true },
+    theme: true,
+  },
+};
+
 // Default sample elements for mockup preview
 const DEFAULT_PREVIEW_ELEMENTS = [
   {
@@ -149,18 +157,20 @@ export default function ExcalidrawCanvas({
     // Fetch initial canvas scene stored in room memory
     socket.emit('canvas:get-init', { roomId });
 
-    const handleCanvasInit = (data) => {
-      if (data?.files && typeof data.files === 'object' && Object.keys(data.files).length > 0 && excalidrawAPI) {
+    const applyRemoteScene = (data, dedupeBySignature = false) => {
+      if (!excalidrawAPI) return;
+      if (data?.files && typeof data.files === 'object' && Object.keys(data.files).length > 0) {
         Object.assign(filesRef.current, data.files);
         try {
           excalidrawAPI.addFiles(Object.values(data.files));
         } catch (err) {
-          console.warn('[Excalidraw] Failed to add files on init:', err);
+          console.warn('[Excalidraw] Failed to add files:', err);
         }
       }
 
-      if (data?.elements && Array.isArray(data.elements) && data.elements.length > 0 && excalidrawAPI) {
+      if (Array.isArray(data?.elements) && (dedupeBySignature || data.elements.length > 0)) {
         const sig = getElementsSignature(data.elements);
+        if (dedupeBySignature && sig === lastElementsSignatureRef.current) return;
         lastElementsSignatureRef.current = sig;
         isRemoteUpdateRef.current = true;
         excalidrawAPI.updateScene({ elements: data.elements });
@@ -169,38 +179,14 @@ export default function ExcalidrawCanvas({
             storageKey,
             JSON.stringify({ elements: data.elements, files: filesRef.current })
           );
-        } catch (_e) {
+        } catch {
           // Ignore storage quota errors
         }
       }
     };
 
-    const handleCanvasUpdate = (data) => {
-      if (data?.files && typeof data.files === 'object' && Object.keys(data.files).length > 0 && excalidrawAPI) {
-        Object.assign(filesRef.current, data.files);
-        try {
-          excalidrawAPI.addFiles(Object.values(data.files));
-        } catch (err) {
-          console.warn('[Excalidraw] Failed to add files on update:', err);
-        }
-      }
-
-      if (data?.elements && Array.isArray(data.elements) && excalidrawAPI) {
-        const sig = getElementsSignature(data.elements);
-        if (sig === lastElementsSignatureRef.current) return;
-        lastElementsSignatureRef.current = sig;
-        isRemoteUpdateRef.current = true;
-        excalidrawAPI.updateScene({ elements: data.elements });
-        try {
-          localStorage.setItem(
-            storageKey,
-            JSON.stringify({ elements: data.elements, files: filesRef.current })
-          );
-        } catch (_e) {
-          // Ignore storage quota errors
-        }
-      }
-    };
+    const handleCanvasInit = (data) => applyRemoteScene(data, false);
+    const handleCanvasUpdate = (data) => applyRemoteScene(data, true);
 
     const handleCanvasPointer = (data) => {
       if (data?.collaborator && excalidrawAPI) {
@@ -228,6 +214,13 @@ export default function ExcalidrawCanvas({
       socket.off('canvas:pointer', handleCanvasPointer);
     };
   }, [socket, roomId, excalidrawAPI, isMockup, getElementsSignature, storageKey]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      if (socketEmitTimeoutRef.current) clearTimeout(socketEmitTimeoutRef.current);
+    };
+  }, []);
 
   // Synchronize theme changes into Excalidraw canvas
   useEffect(() => {
@@ -325,19 +318,13 @@ export default function ExcalidrawCanvas({
       }}
     >
       <Excalidraw
-        excalidrawAPI={(api) => setExcalidrawAPI(api)}
+        excalidrawAPI={setExcalidrawAPI}
         initialData={initialData}
         onChange={handleChange}
         onPointerUpdate={handlePointerUpdate}
         theme={theme === 'dark' ? 'dark' : 'light'}
         autoFocus={autoFocus}
-        UIOptions={{
-          canvasActions: {
-            loadScene: false,
-            export: { saveFileToDisk: true },
-            theme: true,
-          },
-        }}
+        UIOptions={EXCALIDRAW_UI_OPTIONS}
       />
     </div>
   );

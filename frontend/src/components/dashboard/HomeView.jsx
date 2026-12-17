@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   aboutUsCollab,
@@ -10,7 +10,56 @@ import RoomCard from '../room/RoomCard';
 import { useAuth } from '../../context/AuthContext';
 import { userApi } from '../../api/user.api';
 import { roomApi } from '../../api/room.api';
+import { useCachedResource } from '../../hooks/useCachedResource';
 import GoalsWidget from './GoalsWidget';
+
+const QUICK_ACTION_ITEMS = [
+  {
+    key: 'join',
+    title: 'Join a Room',
+    description: 'Enter a room code',
+    bgClass: 'bg-[#F3EEFE] dark:bg-[#252238]',
+    borderClass: 'border-[#E8DFFD] dark:border-[#3A3358]',
+    iconBgClass: 'bg-white dark:bg-[#322B4D]',
+    iconColorClass: 'text-[#6C52EE]',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polygon points="23 7 16 12 23 17 23 7" />
+        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+      </svg>
+    ),
+  },
+  {
+    key: 'create',
+    title: 'Create Room',
+    description: 'Start a new room',
+    bgClass: 'bg-[#FFF8EA] dark:bg-[#2E281F]',
+    borderClass: 'border-[#FBEECF] dark:border-[#4B3F2E]',
+    iconBgClass: 'bg-white dark:bg-[#3D3528]',
+    iconColorClass: 'text-amber-600',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19" />
+        <line x1="5" y1="12" x2="19" y2="12" />
+      </svg>
+    ),
+  },
+  {
+    key: 'explore',
+    title: 'Explore Rooms',
+    description: 'Find public rooms',
+    bgClass: 'bg-[#FFF1EC] dark:bg-[#322320]',
+    borderClass: 'border-[#FDE0D5] dark:border-[#523732]',
+    iconBgClass: 'bg-white dark:bg-[#432F2A]',
+    iconColorClass: 'text-orange-600',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+      </svg>
+    ),
+  },
+];
 
 // Dashboard home view with user rooms, explore rooms, and quick actions
 export default function HomeView({
@@ -20,105 +69,26 @@ export default function HomeView({
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [myRooms, setMyRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
-  const [recentRooms, setRecentRooms] = useState(
-    () => roomApi.peekSearchRooms({ limit: 4 })?.data?.rooms || []
-  );
-  const [isLoading, setIsLoading] = useState(
-    () => !(userApi.peekMyRooms('all') && roomApi.peekSearchRooms({ limit: 4 }))
-  );
+  const { data: myRooms, isLoading: isLoadingMyRooms } = useCachedResource({
+    peek: () => userApi.peekMyRooms('all'),
+    subscribe: (listener) => userApi.subscribeMyRooms('all', listener),
+    fetcher: (opts) => userApi.getMyRooms('all', opts),
+    extract: (res) => res?.data?.rooms || [],
+  });
 
-  useEffect(() => {
-    let isMounted = true;
-    const unsubMyRooms = userApi.subscribeMyRooms('all', (res) => {
-      if (isMounted && res?.data?.rooms) {
-        setMyRooms(res.data.rooms);
-      }
-    });
-    const unsubExplore = roomApi.subscribeSearchRooms({ limit: 4 }, (res) => {
-      if (isMounted && res?.data?.rooms) {
-        setRecentRooms(res.data.rooms);
-      }
-    });
+  const { data: recentRooms, isLoading: isLoadingRecentRooms } = useCachedResource({
+    peek: () => roomApi.peekSearchRooms({ limit: 4 }),
+    subscribe: (listener) => roomApi.subscribeSearchRooms({ limit: 4 }, listener),
+    fetcher: (opts) => roomApi.searchRooms({ limit: 4 }, opts),
+    extract: (res) => res?.data?.rooms || [],
+  });
 
-    const loadHomeData = async () => {
-      try {
-        const [myRoomsRes, exploreRes] = await Promise.allSettled([
-          userApi.getMyRooms('all'),
-          roomApi.searchRooms({ limit: 4 }),
-        ]);
-
-        if (isMounted) {
-          if (myRoomsRes.status === 'fulfilled') {
-            setMyRooms(myRoomsRes.value.data?.rooms || []);
-          }
-          if (exploreRes.status === 'fulfilled') {
-            setRecentRooms(exploreRes.value.data?.rooms || []);
-          }
-        }
-      } catch {
-        // Fallback
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-
-    loadHomeData();
-    return () => {
-      isMounted = false;
-      unsubMyRooms();
-      unsubExplore();
-    };
-  }, []);
-
-  // Quick Action items configuration
-  const quickActions = [
-    {
-      title: 'Join a Room',
-      description: 'Enter a room code',
-      bgClass: 'bg-[#F3EEFE] dark:bg-[#252238]',
-      borderClass: 'border-[#E8DFFD] dark:border-[#3A3358]',
-      iconBgClass: 'bg-white dark:bg-[#322B4D]',
-      iconColorClass: 'text-[#6C52EE]',
-      onClick: () => onOpenJoin?.(),
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="23 7 16 12 23 17 23 7" />
-          <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-        </svg>
-      ),
-    },
-    {
-      title: 'Create Room',
-      description: 'Start a new room',
-      bgClass: 'bg-[#FFF8EA] dark:bg-[#2E281F]',
-      borderClass: 'border-[#FBEECF] dark:border-[#4B3F2E]',
-      iconBgClass: 'bg-white dark:bg-[#3D3528]',
-      iconColorClass: 'text-amber-600',
-      onClick: onOpenCreate,
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-      ),
-    },
-    {
-      title: 'Explore Rooms',
-      description: 'Find public rooms',
-      bgClass: 'bg-[#FFF1EC] dark:bg-[#322320]',
-      borderClass: 'border-[#FDE0D5] dark:border-[#523732]',
-      iconBgClass: 'bg-white dark:bg-[#432F2A]',
-      iconColorClass: 'text-orange-600',
-      onClick: () => navigate('/dashboard/explore'),
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="10" />
-          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-        </svg>
-      ),
-    },
-  ];
+  const isLoading = isLoadingMyRooms && isLoadingRecentRooms;
+  const actionHandlers = {
+    join: () => onOpenJoin?.(),
+    create: onOpenCreate,
+    explore: () => navigate('/dashboard/explore'),
+  };
 
   const firstName = user?.name ? user.name.split(' ')[0] : 'Friend';
   const latestMyRoom = myRooms[0];
@@ -221,13 +191,13 @@ export default function HomeView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            {quickActions.map((action) => (
+            {QUICK_ACTION_ITEMS.map((action) => (
               <QuickActionCard
                 key={action.title}
                 title={action.title}
                 description={action.description}
                 icon={action.icon}
-                onClick={action.onClick}
+                onClick={actionHandlers[action.key]}
                 bgClass={action.bgClass}
                 borderClass={action.borderClass}
                 iconBgClass={action.iconBgClass}

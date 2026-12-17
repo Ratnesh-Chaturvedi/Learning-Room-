@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { burstLines } from '../../assets';
 
 // Explore rooms showcase section
-export default function ExploreSection({ onJoinRoom, onStartRoom: _onStartRoom }) {
+export default function ExploreSection({ onJoinRoom }) {
   const [activeCategory, setActiveCategory] = useState('All rooms');
   const [searchQuery, setSearchQuery] = useState('');
 

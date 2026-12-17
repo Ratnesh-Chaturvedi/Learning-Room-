@@ -54,22 +54,15 @@ export const initSocketServer = (io: Server): void => {
       const { roomId, removedPeer, remainingPeers } = roomStateManager.removePeer(socket.id);
 
       if (roomId && removedPeer) {
-        const meta = roomStateManager.getRoomMeta(roomId);
-        const leavePayload = {
+        const { canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId);
+        io.to(targetRooms).emit("webrtc:peer-left", {
           socketId: socket.id,
           userId: removedPeer.userId,
-        };
+        });
 
-        // Notify other room participants across all channel aliases
-        io.to(roomId).emit("webrtc:peer-left", leavePayload);
-        if (meta?.roomCode && meta.roomCode !== roomId) {
-          io.to(meta.roomCode).emit("webrtc:peer-left", leavePayload);
-        }
-        if (meta?.id && meta.id !== roomId) {
-          io.to(meta.id).emit("webrtc:peer-left", leavePayload);
-        }
-
-        console.log(`[Socket] Notified room ${roomId} of disconnected peer: ${removedPeer.name}. Remaining: ${remainingPeers.length}`);
+        console.log(
+          `[Socket] Notified room ${canonicalCode || roomId} of disconnected peer: ${removedPeer.name}. Remaining: ${remainingPeers.length}`
+        );
 
         // If no participants remain in the live room, begin the 5-minute auto-termination countdown
         if (remainingPeers.length === 0) {

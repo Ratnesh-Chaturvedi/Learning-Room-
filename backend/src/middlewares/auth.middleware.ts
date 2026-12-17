@@ -33,43 +33,40 @@ export const authenticate = asyncHandler(
       return next();
     }
 
+    let payload;
     try {
-      // 2. Verify token signature & expiration
-      const payload = verifyAccessToken(token);
-
-      // 3. Find user in PostgreSQL (or reconcile stale offline-issued JWT by verified email)
-      let user = null;
-      try {
-        user = await prisma.user.findUnique({
-          where: { id: payload.userId },
-        });
-
-        if (!user && payload.email) {
-          user = await prisma.user.upsert({
-            where: { email: payload.email },
-            update: {},
-            create: {
-              googleId: `sync-${payload.userId}`,
-              email: payload.email,
-              name: payload.name || "LearningRoom User",
-              avatar: payload.avatar || null,
-            },
-          });
-        }
-      } catch (_dbError) {
-        throw new ApiError(503, "Database temporarily unavailable. Please try again.");
-      }
-
-      if (!user) {
-        throw new ApiError(401, "User no longer exists or session has expired.");
-      }
-
-      req.user = user;
-      return next();
-    } catch (err: unknown) {
-      if (err instanceof ApiError) throw err;
+      payload = verifyAccessToken(token);
+    } catch {
       throw new ApiError(401, "Invalid or expired authentication token.");
     }
+
+    // 3. Find user in PostgreSQL (or reconcile stale offline-issued JWT by verified email)
+    let user = null;
+    try {
+      user = await prisma.user.findUnique({ where: { id: payload.userId } });
+
+      if (!user && payload.email) {
+        user = await prisma.user.upsert({
+          where: { email: payload.email },
+          update: {},
+          create: {
+            googleId: `sync-${payload.userId}`,
+            email: payload.email,
+            name: payload.name || "LearningRoom User",
+            avatar: payload.avatar || null,
+          },
+        });
+      }
+    } catch {
+      throw new ApiError(503, "Database temporarily unavailable. Please try again.");
+    }
+
+    if (!user) {
+      throw new ApiError(401, "User no longer exists or session has expired.");
+    }
+
+    req.user = user;
+    return next();
   }
 );
 

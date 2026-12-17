@@ -6,6 +6,17 @@ import {
   burstLines,
 } from '../../assets';
 
+const CATEGORIES = [
+  { key: 'ALL', name: 'All Rooms', icon: '✦', isSparkle: true },
+  { key: 'CODING', name: 'Coding', icon: '</>' },
+  { key: 'STUDY', name: 'Study Sessions', icon: '🎓' },
+  { key: 'MEETING', name: 'Meetings', icon: '🤝' },
+  { key: 'DESIGN', name: 'Design', icon: '🎨' },
+  { key: 'SCIENCE', name: 'Science', icon: '⚗️' },
+  { key: 'LANGUAGES', name: 'Languages', icon: '🌐' },
+  { key: 'CUSTOM', name: 'Custom Topics', icon: '⚡' },
+];
+
 export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
   const [activeCategory, setActiveCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -14,17 +25,6 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
   );
   const [isLoading, setIsLoading] = useState(() => !roomApi.peekSearchRooms({ limit: 12 }));
   const [errorMessage, setErrorMessage] = useState('');
-
-  const categories = [
-    { key: 'ALL', name: 'All Rooms', icon: '✦', isSparkle: true },
-    { key: 'CODING', name: 'Coding', icon: '</>' },
-    { key: 'STUDY', name: 'Study Sessions', icon: '🎓' },
-    { key: 'MEETING', name: 'Meetings', icon: '🤝' },
-    { key: 'DESIGN', name: 'Design', icon: '🎨' },
-    { key: 'SCIENCE', name: 'Science', icon: '⚗️' },
-    { key: 'LANGUAGES', name: 'Languages', icon: '🌐' },
-    { key: 'CUSTOM', name: 'Custom Topics', icon: '⚡' },
-  ];
 
   // Fetch real rooms from backend API (cached immediately on revisit, debounced only while typing)
   useEffect(() => {
@@ -136,7 +136,7 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
 
         {/* Category Filter Pills */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 relative z-10 flex-nowrap sm:flex-wrap">
-          {categories.map((cat) => {
+          {CATEGORIES.map((cat) => {
             const isActive = activeCategory === cat.key;
             return (
               <button

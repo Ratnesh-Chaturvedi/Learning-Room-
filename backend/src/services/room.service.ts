@@ -8,10 +8,10 @@ import {
 } from "../sockets/services/roomSocket.service.ts";
 import { roomStateManager } from "../sockets/state/roomState.manager.ts";
 
-const userSelect = { id: true, name: true, email: true, avatar: true };
-const roomInclude = {
-  creator: { select: userSelect },
-  participants: { select: userSelect },
+export const roomUserSelect = { id: true, name: true, email: true, avatar: true };
+export const roomInclude = {
+  creator: { select: roomUserSelect },
+  participants: { select: roomUserSelect },
 };
 
 export class RoomService {
@@ -113,8 +113,20 @@ export class RoomService {
     };
   }
 
-  // Create instant active room
-  public static async createInstantRoom(params: {
+  // Find room and verify host ownership before host-only mutations
+  private static async requireHostRoom(roomId: string, userId: string, forbiddenMessage: string) {
+    const room = await this.findRoomByIdOrCode(roomId);
+    if (!room) {
+      throw new ApiError(404, "Room not found.");
+    }
+    if (room.creatorId !== userId) {
+      throw new ApiError(403, forbiddenMessage);
+    }
+    return room;
+  }
+
+  // Create active or scheduled room record
+  private static async createRoomRecord(params: {
     userId: string;
     roomCode?: string;
     title: string;
@@ -122,6 +134,8 @@ export class RoomService {
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
+    status: RoomStatus;
+    scheduledAt?: Date;
     scheduledEndTime?: Date;
     tools?: Tool[];
   }) {
@@ -138,19 +152,33 @@ export class RoomService {
         customCategory,
         isPrivate,
         inviteToken: isPrivate ? generateInviteToken() : null,
-        status: RoomStatus.ACTIVE,
+        status: params.status,
+        ...(params.scheduledAt !== undefined ? { scheduledAt: params.scheduledAt } : {}),
         scheduledEndTime: params.scheduledEndTime,
         creatorId: params.userId,
         tools: params.tools || [],
-        participants: {
-          connect: { id: params.userId },
-        },
+        participants: { connect: { id: params.userId } },
       },
       include: roomInclude,
     });
 
     this.cacheRoomMeta(room);
     return this.enrichRoomWithCounts(room);
+  }
+
+  // Create instant active room
+  public static async createInstantRoom(params: {
+    userId: string;
+    roomCode?: string;
+    title: string;
+    description?: string;
+    category?: RoomCategory;
+    customCategory?: string;
+    isPrivate?: boolean;
+    scheduledEndTime?: Date;
+    tools?: Tool[];
+  }) {
+    return this.createRoomRecord({ ...params, status: RoomStatus.ACTIVE });
   }
 
   // Schedule room for a future date/time
@@ -166,33 +194,7 @@ export class RoomService {
     scheduledEndTime?: Date;
     tools?: Tool[];
   }) {
-    const roomCode = await this.generateUniqueRoomCode(params.roomCode);
-    const { category, customCategory } = this.resolveCategory(params.category, params.customCategory);
-    const isPrivate = Boolean(params.isPrivate);
-
-    const room = await prisma.room.create({
-      data: {
-        roomCode,
-        title: params.title,
-        description: params.description,
-        category,
-        customCategory,
-        isPrivate,
-        inviteToken: isPrivate ? generateInviteToken() : null,
-        status: RoomStatus.SCHEDULED,
-        scheduledAt: params.scheduledAt,
-        scheduledEndTime: params.scheduledEndTime,
-        creatorId: params.userId,
-        tools: params.tools || [],
-        participants: {
-          connect: { id: params.userId },
-        },
-      },
-      include: roomInclude,
-    });
-
-    this.cacheRoomMeta(room);
-    return this.enrichRoomWithCounts(room);
+    return this.createRoomRecord({ ...params, status: RoomStatus.SCHEDULED });
   }
 
   // Search, filter, and paginate rooms
@@ -442,7 +444,7 @@ export class RoomService {
       },
       include: {
         participants: {
-          select: { id: true, name: true, email: true, avatar: true },
+          select: roomUserSelect,
         },
       },
     });
@@ -452,15 +454,11 @@ export class RoomService {
 
   // Start scheduled room early (Host only)
   public static async startRoom(roomId: string, userId: string) {
-    const room = await this.findRoomByIdOrCode(roomId);
-
-    if (!room) {
-      throw new ApiError(404, "Room not found.");
-    }
-
-    if (room.creatorId !== userId) {
-      throw new ApiError(403, "Forbidden: Only the host can start this scheduled room.");
-    }
+    const room = await this.requireHostRoom(
+      roomId,
+      userId,
+      "Forbidden: Only the host can start this scheduled room."
+    );
 
     if (room.status === RoomStatus.ENDED) {
       throw new ApiError(400, "Cannot start a room that has already ended.");
@@ -482,15 +480,11 @@ export class RoomService {
 
   // End active room and record duration (Host only)
   public static async endRoom(roomId: string, userId: string) {
-    const room = await this.findRoomByIdOrCode(roomId);
-
-    if (!room) {
-      throw new ApiError(404, "Room not found.");
-    }
-
-    if (room.creatorId !== userId) {
-      throw new ApiError(403, "Forbidden: Only the host can end this room.");
-    }
+    const room = await this.requireHostRoom(
+      roomId,
+      userId,
+      "Forbidden: Only the host can end this room."
+    );
 
     if (room.status === RoomStatus.ENDED) {
       return room;
@@ -538,15 +532,11 @@ export class RoomService {
       tools?: Tool[];
     }
   ) {
-    const room = await this.findRoomByIdOrCode(roomId);
-
-    if (!room) {
-      throw new ApiError(404, "Room not found.");
-    }
-
-    if (room.creatorId !== userId) {
-      throw new ApiError(403, "Forbidden: Only the room host can modify room settings.");
-    }
+    const room = await this.requireHostRoom(
+      roomId,
+      userId,
+      "Forbidden: Only the room host can modify room settings."
+    );
 
     if (room.status === RoomStatus.ENDED) {
       throw new ApiError(400, "Cannot modify a room that has already ended.");
@@ -590,23 +580,17 @@ export class RoomService {
 
   // Regenerate private invite link token (Host only)
   public static async regenerateInviteToken(roomId: string, userId: string) {
-    const room = await this.findRoomByIdOrCode(roomId);
-
-    if (!room) {
-      throw new ApiError(404, "Room not found.");
-    }
-
-    if (room.creatorId !== userId) {
-      throw new ApiError(403, "Forbidden: Only the room host can regenerate the invite link.");
-    }
-
-    const newInviteToken = generateInviteToken();
+    const room = await this.requireHostRoom(
+      roomId,
+      userId,
+      "Forbidden: Only the room host can regenerate the invite link."
+    );
 
     return prisma.room.update({
       where: { id: room.id },
       data: {
         isPrivate: true,
-        inviteToken: newInviteToken,
+        inviteToken: generateInviteToken(),
       },
       include: roomInclude,
     });
@@ -614,15 +598,11 @@ export class RoomService {
 
   // Delete room (Host only)
   public static async deleteRoom(roomId: string, userId: string) {
-    const room = await this.findRoomByIdOrCode(roomId);
-
-    if (!room) {
-      throw new ApiError(404, "Room not found.");
-    }
-
-    if (room.creatorId !== userId) {
-      throw new ApiError(403, "Forbidden: Only the host can delete this room.");
-    }
+    const room = await this.requireHostRoom(
+      roomId,
+      userId,
+      "Forbidden: Only the host can delete this room."
+    );
 
     broadcastRoomTerminated(room.id, room.roomCode, "This room was deleted by the host.");
 

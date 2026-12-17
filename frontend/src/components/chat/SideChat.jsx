@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useRoom } from '../../context/RoomContext';
 import ChatMessageList from './ChatMessageList';
 import ChatInputForm from './ChatInputForm';
@@ -8,7 +8,12 @@ export default function SideChat(props = {}) {
   const room = useRoom() || {};
 
   const isOpen = props.isOpen ?? room.isChatOpen;
-  const onClose = props.onClose ?? (() => room.setIsChatOpen?.(false));
+  const setIsChatOpen = room.setIsChatOpen;
+  const propOnClose = props.onClose;
+  const onClose = useCallback(
+    () => (propOnClose ? propOnClose() : setIsChatOpen?.(false)),
+    [propOnClose, setIsChatOpen]
+  );
   const floating = props.floating ?? true;
   const externalMessages = props.externalMessages ?? room.chatMessages ?? null;
   const onSendExternalMessage = props.onSendExternalMessage ?? room.handleSendChatMessage ?? null;
@@ -47,7 +52,12 @@ export default function SideChat(props = {}) {
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
-  const messagesEndRef = useRef(null);
+  const replyTimersRef = useRef([]);
+
+  useEffect(() => {
+    const timers = replyTimersRef.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
 
   // Responsive mobile screen detection
   const [isMobile, setIsMobile] = useState(() => {
@@ -122,18 +132,6 @@ export default function SideChat(props = {}) {
     };
   }, [isDragging, floating, isMobile]);
 
-  const scrollToBottom = () => {
-    if (messagesEndRef.current?.parentElement) {
-      messagesEndRef.current.parentElement.scrollTop = messagesEndRef.current.parentElement.scrollHeight;
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen && !isMinimized) {
-      scrollToBottom();
-    }
-  }, [messages, isTyping, isOpen, isMinimized]);
-
   const handleSendMessage = (e) => {
     e.preventDefault();
     if (!inputText.trim()) return;
@@ -156,9 +154,9 @@ export default function SideChat(props = {}) {
     setMessages((prev) => [...prev, userMsg]);
     setInputText('');
 
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
       setIsTyping(true);
-      setTimeout(() => {
+      const t2 = setTimeout(() => {
         setIsTyping(false);
         const replies = [
           'Got it! Just checked the canvas update.',
@@ -168,20 +166,24 @@ export default function SideChat(props = {}) {
           'Nice! The new shapes and syncing look slick.',
         ];
         const randomReply = replies[Math.floor(Math.random() * replies.length)];
-        const replyMsg = {
-          id: Date.now() + 1,
-          sender: Math.random() > 0.5 ? 'Sarah' : 'Rohan',
-          avatar:
-            Math.random() > 0.5
-              ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=96&h=96&fit=crop&crop=faces&q=80'
-              : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=96&h=96&fit=crop&crop=faces&q=80',
-          time: 'just now',
-          text: randomReply,
-          isMe: false,
-        };
-        setMessages((prev) => [...prev, replyMsg]);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            sender: Math.random() > 0.5 ? 'Sarah' : 'Rohan',
+            avatar:
+              Math.random() > 0.5
+                ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=96&h=96&fit=crop&crop=faces&q=80'
+                : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=96&h=96&fit=crop&crop=faces&q=80',
+            time: 'just now',
+            text: randomReply,
+            isMe: false,
+          },
+        ]);
       }, 1400);
+      replyTimersRef.current.push(t2);
     }, 400);
+    replyTimersRef.current.push(t1);
   };
 
   // Drag initiation from header
@@ -207,7 +209,6 @@ export default function SideChat(props = {}) {
       <ChatMessageList
         messages={messages}
         isTyping={isTyping}
-        messagesEndRef={messagesEndRef}
         customHeightClass={heightClass}
       />
       <ChatInputForm

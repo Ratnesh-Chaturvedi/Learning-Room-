@@ -65,7 +65,7 @@ const rawEnv = {
 // 3. Non-Crashing Safe Parsing
 const parsed = envSchema.safeParse(rawEnv);
 
-export const envConfigErrors: string[] = [];
+const envConfigErrors: string[] = [];
 
 if (!parsed.success) {
   for (const issue of parsed.error.issues) {

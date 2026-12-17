@@ -7,30 +7,9 @@ import {
 } from '../utils/apiCache';
 
 export const userApi = {
-  // Fetch user profile and stats (cached)
-  getProfile: async (options = {}) => {
-    return cachedFetch('user:profile', () => apiClient.get('/users/profile'), options);
-  },
-
   // Update profile details (name, avatar)
   updateProfile: async (updates) => {
     const res = await apiClient.patch('/users/profile', updates);
-    invalidateCachePrefix('user:profile');
-    invalidateCachePrefix('my-rooms:');
-    return res;
-  },
-
-  // Upload user avatar image
-  uploadAvatar: async (fileOrFormData) => {
-    let formData;
-    if (fileOrFormData instanceof FormData) {
-      formData = fileOrFormData;
-    } else {
-      formData = new FormData();
-      formData.append('avatar', fileOrFormData);
-    }
-
-    const res = await apiClient.post('/users/avatar', formData);
     invalidateCachePrefix('user:profile');
     invalidateCachePrefix('my-rooms:');
     return res;

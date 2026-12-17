@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useRoom } from '../../context/RoomContext';
+import UserAvatar from '../common/UserAvatar';
+import { CameraIcon, MicIcon, VideoGridIcon } from '../common/Icons';
 
 // Video tile for local or remote participant
 function PeerVideoTile({
@@ -88,15 +90,10 @@ function PeerVideoTile({
     }
   }, [stream, isVideoOff, isScreenSharing, trackVersion]);
 
-  // A video track counts as displayable when it exists, is live, and (for remote screen) is unmuted or playing
-  const hasLiveVideoTrack = Boolean(
-    stream &&
-      stream.getVideoTracks().length > 0 &&
-      stream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live')
-  );
-  const hasUnmutedVideoTrack = Boolean(
-    stream &&
-      stream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live' && (!t.muted || isLocal || isPlaying))
+  const videoTracks = stream?.getVideoTracks() || [];
+  const hasLiveVideoTrack = videoTracks.some((t) => t.enabled && t.readyState === 'live');
+  const hasUnmutedVideoTrack = videoTracks.some(
+    (t) => t.enabled && t.readyState === 'live' && (!t.muted || isLocal || isPlaying)
   );
 
   const showVideo = isScreenSharing
@@ -127,11 +124,7 @@ function PeerVideoTile({
       {isScreenSharing && (
         <div className="absolute top-2.5 left-2.5 z-10 pointer-events-none">
           <span className="px-2 sm:px-2.5 py-1 rounded-full bg-blue-600/90 backdrop-blur-xs text-[10px] sm:text-[11px] font-bold text-white flex items-center gap-1.5 shadow-md animate-pulse">
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-              <line x1="8" y1="21" x2="16" y2="21" />
-              <line x1="12" y1="17" x2="12" y2="21" />
-            </svg>
+            <VideoGridIcon className="w-3 h-3" />
             <span>Sharing Screen</span>
           </span>
         </div>
@@ -150,13 +143,13 @@ function PeerVideoTile({
           ) : (
             <>
               <div className="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-full overflow-hidden ring-2 ring-[#543FE3]/50 bg-[#242633] flex items-center justify-center shadow-lg mb-1.5 sm:mb-2">
-                {peer?.avatar ? (
-                  <img src={peer.avatar} alt={peer?.name} className="w-full h-full object-cover" />
-                ) : (
-                  <span className="font-heading font-extrabold text-base xs:text-lg sm:text-2xl text-white">
-                    {(peer?.name || 'U').charAt(0).toUpperCase()}
-                  </span>
-                )}
+                <UserAvatar
+                  src={peer?.avatar}
+                  name={peer?.name || 'U'}
+                  className="w-full h-full rounded-full"
+                  fallbackBg="bg-transparent text-white font-heading font-extrabold"
+                  textSize="text-base xs:text-lg sm:text-2xl"
+                />
               </div>
               <span className="text-[10px] sm:text-[11px] font-semibold text-gray-400 bg-black/50 px-2 sm:px-2.5 py-0.5 rounded-full backdrop-blur-xs">
                 Camera Off
@@ -173,7 +166,6 @@ function PeerVideoTile({
         </span>
 
         <div className="flex items-center gap-1.5">
-          {/* Mic Status */}
           <span
             className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[10px] sm:text-[11px] shadow-sm ${
               isAudioMuted
@@ -182,23 +174,7 @@ function PeerVideoTile({
             }`}
             title={isAudioMuted ? 'Muted' : 'Microphone Active'}
           >
-            {isAudioMuted ? (
-              <svg className="w-2.5 h-2.5 sm:w-3 sm:h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <line x1="2" y1="2" x2="22" y2="22" />
-                <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
-                <path d="M5 10v2a7 7 0 0 0 12 5" />
-                <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
-                <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            ) : (
-              <svg className="w-2.5 h-2.5 sm:w-3 sm:h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="22" />
-              </svg>
-            )}
+            <MicIcon muted={isAudioMuted} className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
           </span>
         </div>
       </div>
@@ -207,28 +183,34 @@ function PeerVideoTile({
 }
 
 // Video gallery modal supporting grid and screen share spotlight views
-export default function VideoGalleryModal(props = {}) {
-  const room = useRoom() || {};
+export default function VideoGalleryModal() {
+  const {
+    isVideoGalleryOpen: isOpen,
+    setIsVideoGalleryOpen,
+    currentUser,
+    peers = [],
+    localStream,
+    remoteStreams = {},
+    remoteScreenStreams = {},
+    isMuted,
+    handleToggleMute: onToggleMute,
+    isVideoOn,
+    handleToggleVideo: onToggleVideo,
+    isScreenSharing = false,
+    screenStream = null,
+    toggleScreenShare: onToggleScreenShare,
+  } = useRoom() || {};
 
-  const isOpen = props.isOpen ?? room.isVideoGalleryOpen;
-  const onClose = props.onClose ?? (() => room.setIsVideoGalleryOpen?.(false));
-  const currentUser = props.currentUser ?? room.currentUser;
-  const peers = props.peers ?? room.peers ?? [];
-  const localStream = props.localStream ?? room.localStream;
-  const remoteStreams = props.remoteStreams ?? room.remoteStreams ?? {};
-  const remoteScreenStreams = props.remoteScreenStreams ?? room.remoteScreenStreams ?? {};
-  const isMuted = props.isMuted ?? room.isMuted;
-  const onToggleMute = props.onToggleMute ?? room.handleToggleMute;
-  const isVideoOn = props.isVideoOn ?? room.isVideoOn;
-  const onToggleVideo = props.onToggleVideo ?? room.handleToggleVideo;
-  const isScreenSharing = props.isScreenSharing ?? room.isScreenSharing ?? false;
-  const screenStream = props.screenStream ?? room.screenStream ?? null;
-  const onToggleScreenShare = props.onToggleScreenShare ?? room.toggleScreenShare;
+  const onClose = useCallback(() => setIsVideoGalleryOpen?.(false), [setIsVideoGalleryOpen]);
+  const localPeerInfo = useMemo(
+    () => ({ name: currentUser?.name || 'You', avatar: currentUser?.avatar }),
+    [currentUser?.name, currentUser?.avatar]
+  );
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [position, setPosition] = useState({ x: 20, y: 76 });
-  const isDragging = useRef(false);
+  const [dragging, setDragging] = useState(false);
   const dragOffset = useRef({ x: 0, y: 0 });
   const containerRef = useRef(null);
 
@@ -301,40 +283,33 @@ export default function VideoGalleryModal(props = {}) {
     };
   }, [isFullscreen, handleToggleFullscreen]);
 
-  // Window drag handlers (disabled on Mobile and in Fullscreen)
+  // Window drag handlers (listeners active only while dragging)
   const handleMouseDown = (e) => {
     if (isFullscreen || isMobile || e.target.closest('button')) return;
-    isDragging.current = true;
-    dragOffset.current = {
-      x: e.clientX - position.x,
-      y: e.clientY - position.y,
-    };
+    dragOffset.current = { x: e.clientX - position.x, y: e.clientY - position.y };
+    setDragging(true);
   };
 
-  const handleMouseMove = useCallback(
-    (e) => {
-      if (!isDragging.current || isFullscreen || isMobile) return;
+  useEffect(() => {
+    if (!dragging) return;
+    const handleMouseMove = (e) => {
+      if (isFullscreen || isMobile) return;
       const maxX = Math.max(10, window.innerWidth - (isMinimized ? 280 : 540));
       const maxY = Math.max(50, window.innerHeight - (isMinimized ? 80 : 380));
-      const nextX = Math.min(Math.max(10, e.clientX - dragOffset.current.x), maxX);
-      const nextY = Math.min(Math.max(50, e.clientY - dragOffset.current.y), maxY);
-      setPosition({ x: nextX, y: nextY });
-    },
-    [isFullscreen, isMinimized, isMobile]
-  );
+      setPosition({
+        x: Math.min(Math.max(10, e.clientX - dragOffset.current.x), maxX),
+        y: Math.min(Math.max(50, e.clientY - dragOffset.current.y), maxY),
+      });
+    };
+    const handleMouseUp = () => setDragging(false);
 
-  const handleMouseUp = useCallback(() => {
-    isDragging.current = false;
-  }, []);
-
-  useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [handleMouseMove, handleMouseUp]);
+  }, [dragging, isFullscreen, isMinimized, isMobile]);
 
   if (!isOpen) return null;
 
@@ -481,7 +456,7 @@ export default function VideoGalleryModal(props = {}) {
                   <div className={isFullscreen ? 'w-full' : 'w-28 xs:w-32 sm:w-36 shrink-0'}>
                     <PeerVideoTile
                       isLocal={true}
-                      peer={{ name: currentUser?.name || 'You', avatar: currentUser?.avatar }}
+                      peer={localPeerInfo}
                       stream={localStream}
                       isAudioMuted={isMuted}
                       isVideoOff={!isVideoOn}
@@ -526,10 +501,7 @@ export default function VideoGalleryModal(props = {}) {
                 {/* 1. Local Video Tile */}
                 <PeerVideoTile
                   isLocal={true}
-                  peer={{
-                    name: currentUser?.name || 'You',
-                    avatar: currentUser?.avatar,
-                  }}
+                  peer={localPeerInfo}
                   stream={localStream}
                   isAudioMuted={isMuted}
                   isVideoOff={!isVideoOn}
@@ -577,26 +549,8 @@ export default function VideoGalleryModal(props = {}) {
                 : 'bg-white/10 text-white border border-white/10 hover:bg-white/20'
             }`}
           >
-            {isMuted ? (
-              <>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="2" x2="22" y1="2" y2="22" />
-                  <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
-                  <path d="M5 10v2a7 7 0 0 0 12 5" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-                <span>Unmute</span>
-              </>
-            ) : (
-              <>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-                <span>Mute</span>
-              </>
-            )}
+            <MicIcon muted={isMuted} className="w-3.5 h-3.5" />
+            <span>{isMuted ? 'Unmute' : 'Mute'}</span>
           </button>
 
           {/* Video Button */}
@@ -609,24 +563,8 @@ export default function VideoGalleryModal(props = {}) {
                 : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500/30'
             }`}
           >
-            {isVideoOn ? (
-              <>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="23 7 16 12 23 17 23 7" />
-                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                </svg>
-                <span>Stop Video</span>
-              </>
-            ) : (
-              <>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="2" x2="22" y1="2" y2="22" />
-                  <path d="m16 16 7 5V7l-7 5" />
-                  <rect width="15" height="14" x="1" y="5" rx="2" />
-                </svg>
-                <span>Start Video</span>
-              </>
-            )}
+            <CameraIcon off={!isVideoOn} className="w-3.5 h-3.5" />
+            <span>{isVideoOn ? 'Stop Video' : 'Start Video'}</span>
           </button>
 
           {/* Screen Share Button */}
@@ -640,11 +578,7 @@ export default function VideoGalleryModal(props = {}) {
             }`}
             title={isScreenSharing ? 'Stop sharing your screen' : 'Share your screen (Google Meet style)'}
           >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-              <line x1="8" y1="21" x2="16" y2="21" />
-              <line x1="12" y1="17" x2="12" y2="21" />
-            </svg>
+            <VideoGridIcon className="w-3.5 h-3.5" />
             <span>{isScreenSharing ? 'Stop Share' : 'Share Screen'}</span>
           </button>
 

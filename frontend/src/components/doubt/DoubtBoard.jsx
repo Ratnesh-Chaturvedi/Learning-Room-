@@ -1,15 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { useRoom } from '../../context/RoomContext';
+import UserAvatar from '../common/UserAvatar';
 
 /**
- * Tool 2: Dedicated Doubt Board (isolated from SideChat.jsx).
- * Keeps academic questions and blockers structured and visible,
- * and surfaces open doubts automatically when Pomodoro enters Break Mode.
+ * Tool 2: Dedicated Doubt Board (embedded in StudyToolsPanel).
+ * Surfaces open doubts automatically when Pomodoro enters Break Mode.
  */
-export default function DoubtBoard({ embedded = false }) {
+export default function DoubtBoard() {
   const {
-    isDoubtBoardOpen,
-    setIsDoubtBoardOpen,
     doubts = [],
     handleAddDoubt,
     handleResolveDoubt,
@@ -22,24 +20,23 @@ export default function DoubtBoard({ embedded = false }) {
   const [questionText, setQuestionText] = useState('');
   const [filter, setFilter] = useState('all'); // 'all' | 'pending' | 'resolved'
 
-  const pendingCount = useMemo(
-    () => doubts.filter((d) => d.status === 'pending').length,
-    [doubts]
-  );
-  const resolvedCount = useMemo(
-    () => doubts.filter((d) => d.status === 'resolved').length,
-    [doubts]
-  );
-
-  const filteredDoubts = useMemo(() => {
-    if (filter === 'pending') return doubts.filter((d) => d.status === 'pending');
-    if (filter === 'resolved') return doubts.filter((d) => d.status === 'resolved');
-    return doubts;
+  const { pendingCount, resolvedCount, filteredDoubts } = useMemo(() => {
+    let pending = 0;
+    let resolved = 0;
+    for (const d of doubts) {
+      if (d.status === 'resolved') resolved += 1;
+      else pending += 1;
+    }
+    const list =
+      filter === 'pending'
+        ? doubts.filter((d) => d.status === 'pending')
+        : filter === 'resolved'
+        ? doubts.filter((d) => d.status === 'resolved')
+        : doubts;
+    return { pendingCount: pending, resolvedCount: resolved, filteredDoubts: list };
   }, [doubts, filter]);
 
   const isBreakActive = Boolean(roomTimer?.mode === 'break' && roomTimer?.isRunning);
-
-  if (!embedded && !isDoubtBoardOpen) return null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -49,8 +46,8 @@ export default function DoubtBoard({ embedded = false }) {
     setQuestionText('');
   };
 
-  const innerContent = (
-    <>
+  return (
+    <div className="flex flex-col h-full">
       {/* Break-time callout banner when Pomodoro is in Break Mode */}
       {isBreakActive && pendingCount > 0 && (
         <div className="px-4 py-2.5 bg-emerald-500/10 border-b border-emerald-500/25 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 shrink-0">
@@ -124,17 +121,12 @@ export default function DoubtBoard({ embedded = false }) {
                 {/* Card Top: Author + Status Badge */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    {doubt.author?.avatar ? (
-                      <img
-                        src={doubt.author.avatar}
-                        alt={doubt.author.name}
-                        className="w-6 h-6 rounded-full object-cover shrink-0"
-                      />
-                    ) : (
-                      <div className="w-6 h-6 rounded-full bg-[var(--color-brand)] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {(doubt.author?.name || 'C').charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <UserAvatar
+                      src={doubt.author?.avatar}
+                      name={doubt.author?.name || 'Collaborator'}
+                      className="w-6 h-6 rounded-full"
+                      textSize="text-[10px]"
+                    />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-[var(--color-text-primary)] truncate">
                         {doubt.author?.name || 'Collaborator'}
@@ -213,61 +205,6 @@ export default function DoubtBoard({ embedded = false }) {
           Post
         </button>
       </form>
-    </>
-  );
-
-  if (embedded) {
-    return <div className="flex flex-col h-full">{innerContent}</div>;
-  }
-
-  return (
-    <div
-      role="dialog"
-      aria-label="Doubt Board"
-      className="fixed inset-0 sm:inset-auto sm:top-20 sm:left-4 z-[100001] flex items-end sm:items-start justify-center sm:justify-start pointer-events-none animate-in fade-in duration-150"
-    >
-      {/* Mobile backdrop */}
-      <div
-        onClick={() => setIsDoubtBoardOpen?.(false)}
-        className="fixed inset-0 bg-black/45 backdrop-blur-xs sm:hidden pointer-events-auto"
-        aria-hidden="true"
-      />
-
-      <div className="relative w-full sm:w-[370px] max-w-full sm:max-w-[calc(100vw-2rem)] max-h-[85dvh] sm:max-h-[75vh] bg-[var(--color-surface)]/95 backdrop-blur-xl border-t sm:border border-[var(--color-border)] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden pointer-events-auto">
-        {/* Mobile handle */}
-        <div className="w-12 h-1.5 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto my-2 sm:hidden shrink-0" />
-
-        {/* Header */}
-        <div className="px-4 py-3 border-b border-[var(--color-border)] bg-[var(--color-surface-secondary)]/80 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-base">❓</span>
-            <h3 className="font-heading font-extrabold text-sm text-[var(--color-text-primary)] truncate">
-              Doubt Board
-            </h3>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                pendingCount > 0
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
-                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-              }`}
-            >
-              {pendingCount} open
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setIsDoubtBoardOpen?.(false)}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
-            title="Close Doubt Board"
-            aria-label="Close Doubt Board"
-          >
-            ✕
-          </button>
-        </div>
-
-        {innerContent}
-      </div>
     </div>
   );
 }

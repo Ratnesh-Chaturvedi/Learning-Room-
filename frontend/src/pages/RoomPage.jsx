@@ -8,7 +8,22 @@ import SideChat from '../components/chat/SideChat';
 import StudyToolsPanel from '../components/room/StudyToolsPanel';
 import RoomPomodoro from '../components/room/RoomPomodoro';
 import GoalCelebrationToasts from '../components/room/GoalCelebrationToasts';
+import UserAvatar from '../components/common/UserAvatar';
+import { ChatBubbleIcon } from '../components/common/Icons';
 import { RoomProvider, useRoom } from '../context/RoomContext';
+
+function RoomStatusCard({ glowClass = 'bg-[#543FE3]/10', maxWidth = 'max-w-md', children }) {
+  return (
+    <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
+      <div className={`absolute w-96 h-96 rounded-full ${glowClass} blur-3xl pointer-events-none`} />
+      <div
+        className={`relative z-10 ${maxWidth} w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Inner RoomView component that consumes RoomContext cleanly.
@@ -98,33 +113,38 @@ function RemoteAudioTrack({ stream }) {
 
     playAudio();
 
-    // Browser Autoplay Policy unlocker: as soon as user taps or clicks anywhere, resume playback
+    // Browser Autoplay Policy unlocker: detach once playback starts cleanly
+    const cleanupUnlockers = () => {
+      window.removeEventListener('click', unlockAutoplay);
+      window.removeEventListener('pointerdown', unlockAutoplay);
+      window.removeEventListener('keydown', unlockAutoplay);
+      window.removeEventListener('touchstart', unlockAutoplay);
+    };
+
     const unlockAutoplay = () => {
-      if (el && el.paused) {
-        el.play().catch(() => {});
+      if (!el) return;
+      if (!el.paused) {
+        cleanupUnlockers();
+        return;
       }
+      el.play()
+        .then(cleanupUnlockers)
+        .catch(() => {});
     };
 
-    window.addEventListener('click', unlockAutoplay);
-    window.addEventListener('pointerdown', unlockAutoplay);
-    window.addEventListener('keydown', unlockAutoplay);
-    window.addEventListener('touchstart', unlockAutoplay);
+    window.addEventListener('click', unlockAutoplay, { passive: true });
+    window.addEventListener('pointerdown', unlockAutoplay, { passive: true });
+    window.addEventListener('keydown', unlockAutoplay, { passive: true });
+    window.addEventListener('touchstart', unlockAutoplay, { passive: true });
 
-    // When tracks are added or unmuted, trigger playback
-    const handleTrackActive = () => {
-      playAudio();
-    };
-
+    const handleTrackActive = () => playAudio();
     stream.addEventListener('addtrack', handleTrackActive);
     stream.getAudioTracks().forEach((track) => {
       track.addEventListener('unmute', handleTrackActive);
     });
 
     return () => {
-      window.removeEventListener('click', unlockAutoplay);
-      window.removeEventListener('pointerdown', unlockAutoplay);
-      window.removeEventListener('keydown', unlockAutoplay);
-      window.removeEventListener('touchstart', unlockAutoplay);
+      cleanupUnlockers();
       stream.removeEventListener('addtrack', handleTrackActive);
       stream.getAudioTracks().forEach((track) => {
         track.removeEventListener('unmute', handleTrackActive);
@@ -182,10 +202,7 @@ function ScheduledRoomHoldingScreen({
     : '';
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
-      <div className="absolute w-96 h-96 rounded-full bg-[#543FE3]/10 blur-3xl pointer-events-none" />
-
-      <div className="relative z-10 max-w-lg w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+    <RoomStatusCard maxWidth="max-w-lg">
         <div className="w-16 h-16 rounded-full bg-[#543FE3]/15 text-[#543FE3] flex items-center justify-center mx-auto shadow-inner">
           <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
@@ -259,8 +276,7 @@ function ScheduledRoomHoldingScreen({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </RoomStatusCard>
   );
 }
 
@@ -287,7 +303,8 @@ function RoomView() {
     chatMessages,
     floatingReactions,
     roomTimer,
-    isDoubtBoardOpen,
+    isToolsOpen,
+    activeToolsTab,
     openToolsTab,
     pendingDoubtCount,
     isVideoGalleryOpen,
@@ -304,13 +321,12 @@ function RoomView() {
     copiedLink,
   } = useRoom();
 
+  const isDoubtBoardOpen = Boolean(isToolsOpen && activeToolsTab === 'doubts');
+
   // ROOM NOT FOUND OVERLAY (When room code does not exist)
   if (isRoomNotFound) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
-        <div className="absolute w-96 h-96 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+      <RoomStatusCard glowClass="bg-amber-500/10">
           <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto shadow-inner">
             <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
@@ -340,8 +356,7 @@ function RoomView() {
               Return to Dashboard
             </button>
           </div>
-        </div>
-      </div>
+      </RoomStatusCard>
     );
   }
 
@@ -366,10 +381,7 @@ function RoomView() {
       : [];
 
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
-        <div className="absolute w-96 h-96 rounded-full bg-rose-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+      <RoomStatusCard glowClass="bg-rose-500/10">
           <div className="w-16 h-16 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto shadow-inner">
             <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
@@ -407,17 +419,13 @@ function RoomView() {
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)]/70"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {attendee.avatar ? (
-                        <img
-                          src={attendee.avatar}
-                          alt={attendee.name}
-                          className="w-6 h-6 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-6 h-6 rounded-full bg-[#543FE3] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                          {(attendee.name || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <UserAvatar
+                        src={attendee.avatar}
+                        name={attendee.name || 'User'}
+                        className="w-6 h-6 rounded-full"
+                        fallbackBg="bg-[#543FE3] text-white"
+                        textSize="text-[10px]"
+                      />
                       <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
                         {attendee.name || 'Collaborator'}
                       </span>
@@ -442,18 +450,14 @@ function RoomView() {
               Return to Dashboard
             </button>
           </div>
-        </div>
-      </div>
+      </RoomStatusCard>
     );
   }
 
   // WAITING ROOM OVERLAY (When waiting for host admission)
   if (isWaiting) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden">
-        <div className="absolute w-96 h-96 rounded-full bg-[#543FE3]/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+      <RoomStatusCard>
           <div className="w-16 h-16 rounded-full bg-[#F3EEFE] dark:bg-[#252238] text-[#543FE3] flex items-center justify-center mx-auto shadow-inner">
             <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
@@ -485,18 +489,14 @@ function RoomView() {
               Cancel and Return to Dashboard
             </button>
           </div>
-        </div>
-      </div>
+      </RoomStatusCard>
     );
   }
 
   // KICKED PARTICIPANT OVERLAY
   if (isKicked) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
-        <div className="absolute w-96 h-96 rounded-full bg-rose-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+      <RoomStatusCard glowClass="bg-rose-500/10">
           <div className="w-16 h-16 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto shadow-inner">
             <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
@@ -536,18 +536,14 @@ function RoomView() {
               Return to Dashboard
             </button>
           </div>
-        </div>
-      </div>
+      </RoomStatusCard>
     );
   }
 
-  // CONNECTING / PREPARING ROOM LOADER (Eliminates the premature room glimpse!)
+  // CONNECTING / PREPARING ROOM LOADER
   if (!isJoinedRoom) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center p-6 bg-[var(--color-background)] text-center relative overflow-hidden select-none">
-        <div className="absolute w-96 h-96 rounded-full bg-[#543FE3]/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-sm w-full bg-[var(--color-surface)] border border-[var(--color-border)] rounded-3xl p-8 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
+      <RoomStatusCard maxWidth="max-w-sm">
           <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
             <div className="w-16 h-16 rounded-full border-3 border-[#543FE3]/20 border-t-[#543FE3] animate-spin" />
             <div className="w-3 h-3 rounded-full bg-[#543FE3] absolute" />
@@ -566,8 +562,7 @@ function RoomView() {
             <span className="w-2 h-2 rounded-full bg-[#543FE3] animate-ping" />
             <span>Establishing live session</span>
           </div>
-        </div>
-      </div>
+      </RoomStatusCard>
     );
   }
 
@@ -713,9 +708,7 @@ function RoomView() {
               className="hidden sm:flex absolute sm:top-4 sm:right-4 items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-lg hover:shadow-xl text-xs font-bold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] transition-all z-30 cursor-pointer animate-in fade-in"
               title="Open Live Chat"
             >
-              <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--color-brand)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
+              <ChatBubbleIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--color-brand)]" />
               <span>Live Chat</span>
               {chatMessages.length > 0 && (
                 <span className="w-4 h-4 rounded-full bg-[var(--color-brand)] text-white text-[10px] flex items-center justify-center font-bold">
