@@ -11,8 +11,8 @@ const app: Application = express();
 // Trust reverse proxies
 app.set("trust proxy", true);
 
-// Helper to validate trusted origins
-const isOriginAllowed = (requestOrigin: string | undefined): boolean => {
+// Helper to validate trusted origins (shared with Socket.io CORS)
+export const isOriginAllowed = (requestOrigin: string | undefined): boolean => {
   if (!requestOrigin) return true;
   const allowedOrigins = [
     env.CLIENT_URL,

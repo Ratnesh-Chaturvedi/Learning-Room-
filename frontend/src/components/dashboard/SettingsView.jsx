@@ -497,41 +497,37 @@ export default function SettingsView({ theme = 'light', onToggleTheme }) {
                 Default Microphone & Camera
               </div>
 
-              {/* Microphone select */}
-              <div className="relative">
-                <select
-                  value={selectedMic}
-                  onChange={(e) => setSelectedMic(e.target.value)}
-                  className="w-full appearance-none bg-[#FAF7F2] dark:bg-[#252834] border border-[#E5DFD6] dark:border-[#383A4A] rounded-xl px-3 py-2 text-xs text-[#18191F] dark:text-gray-100 pr-8 focus:outline-hidden focus:ring-2 focus:ring-[#543FE3] cursor-pointer"
-                >
-                  <option value="Default Microphone">Default Microphone</option>
-                  <option value="Headset Microphone (Realtek)">Headset Microphone (Realtek)</option>
-                  <option value="Built-in Studio Mic">Built-in Studio Mic</option>
-                </select>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-500">
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
+              {[
+                {
+                  id: 'mic',
+                  value: selectedMic,
+                  onChange: setSelectedMic,
+                  options: ['Default Microphone', 'Headset Microphone (Realtek)', 'Built-in Studio Mic'],
+                },
+                {
+                  id: 'camera',
+                  value: selectedCamera,
+                  onChange: setSelectedCamera,
+                  options: ['Camera 2', 'FHD Web Camera (Default)', 'Virtual Cam OBS'],
+                },
+              ].map((control) => (
+                <div key={control.id} className="relative">
+                  <select
+                    value={control.value}
+                    onChange={(e) => control.onChange(e.target.value)}
+                    className="w-full appearance-none bg-[#FAF7F2] dark:bg-[#252834] border border-[#E5DFD6] dark:border-[#383A4A] rounded-xl px-3 py-2 text-xs text-[#18191F] dark:text-gray-100 pr-8 focus:outline-hidden focus:ring-2 focus:ring-[#543FE3] cursor-pointer"
+                  >
+                    {control.options.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-500">
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </div>
                 </div>
-              </div>
-
-              {/* Camera select */}
-              <div className="relative">
-                <select
-                  value={selectedCamera}
-                  onChange={(e) => setSelectedCamera(e.target.value)}
-                  className="w-full appearance-none bg-[#FAF7F2] dark:bg-[#252834] border border-[#E5DFD6] dark:border-[#383A4A] rounded-xl px-3 py-2 text-xs text-[#18191F] dark:text-gray-100 pr-8 focus:outline-hidden focus:ring-2 focus:ring-[#543FE3] cursor-pointer"
-                >
-                  <option value="Camera 2">Camera 2</option>
-                  <option value="FHD Web Camera (Default)">FHD Web Camera (Default)</option>
-                  <option value="Virtual Cam OBS">Virtual Cam OBS</option>
-                </select>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-500">
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </div>
-              </div>
+              ))}
             </div>
 
             {/* Notification Preferences */}

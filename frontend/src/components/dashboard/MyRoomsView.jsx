@@ -1,98 +1,49 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { userApi } from '../../api/user.api';
 import { roomApi } from '../../api/room.api';
 import { useAuth } from '../../context/AuthContext';
+import { useCachedResource } from '../../hooks/useCachedResource';
+import { copyRoomInviteLink } from '../../utils/roomHelpers';
+import UserAvatar from '../common/UserAvatar';
+
+const FILTER_TABS = [
+  { key: 'all', label: 'All Rooms' },
+  { key: 'hosted', label: 'Created by Me' },
+  { key: 'joined', label: 'Joined' },
+  { key: 'scheduled', label: 'Scheduled' },
+  { key: 'archived', label: 'Past / Ended' },
+];
 
 export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
   const { user } = useAuth();
   const [activeFilter, setActiveFilter] = useState('all');
-  const [rooms, setRooms] = useState(() => userApi.peekMyRooms('all')?.data?.rooms || []);
-  const [isLoading, setIsLoading] = useState(() => !userApi.peekMyRooms('all'));
-  const [errorMessage, setErrorMessage] = useState('');
   const [copiedRoomId, setCopiedRoomId] = useState(null);
   const [expandedRosterRoomId, setExpandedRosterRoomId] = useState(null);
 
-  const filterTabs = [
-    { key: 'all', label: 'All Rooms' },
-    { key: 'hosted', label: 'Created by Me' },
-    { key: 'joined', label: 'Joined' },
-    { key: 'scheduled', label: 'Scheduled' },
-    { key: 'archived', label: 'Past / Ended' },
-  ];
+  const {
+    data: rooms,
+    isLoading,
+    errorMessage,
+    reload,
+  } = useCachedResource({
+    peek: () => userApi.peekMyRooms(activeFilter),
+    subscribe: (listener) => userApi.subscribeMyRooms(activeFilter, listener),
+    fetcher: (opts) => userApi.getMyRooms(activeFilter, opts),
+    extract: (res) => res?.data?.rooms || [],
+    deps: [activeFilter],
+  });
 
-  const fetchMyRooms = useCallback(
-    async (force = false) => {
-      if (force || !userApi.peekMyRooms(activeFilter)) {
-        setIsLoading(true);
-      }
-      setErrorMessage('');
-      try {
-        const response = await userApi.getMyRooms(activeFilter, { force });
-        setRooms(response.data?.rooms || []);
-      } catch (err) {
-        setErrorMessage(err.message || 'Failed to load your rooms.');
-        setRooms([]);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [activeFilter]
-  );
-
-  useEffect(() => {
-    let ignore = false;
-    const cached = userApi.peekMyRooms(activeFilter);
-    const unsub = userApi.subscribeMyRooms(activeFilter, (res) => {
-      if (!ignore && res?.data?.rooms) {
-        setRooms(res.data.rooms);
-      }
-    });
-
-    const load = async () => {
-      if (!cached) {
-        setIsLoading(true);
-      } else {
-        setRooms(cached.data?.rooms || []);
-        setIsLoading(false);
-      }
-      setErrorMessage('');
-      try {
-        const response = await userApi.getMyRooms(activeFilter);
-        if (!ignore) {
-          setRooms(response.data?.rooms || []);
-        }
-      } catch (err) {
-        if (!ignore && !cached) {
-          setErrorMessage(err.message || 'Failed to load your rooms.');
-          setRooms([]);
-        }
-      } finally {
-        if (!ignore) {
-          setIsLoading(false);
-        }
-      }
-    };
-    load();
-    return () => {
-      ignore = true;
-      unsub();
-    };
-  }, [activeFilter]);
-
-  const handleCopyLink = (room) => {
-    const origin = window.location.origin;
-    const tokenQuery = room.inviteToken ? `?token=${room.inviteToken}` : '';
-    const shareUrl = `${origin}/room/${room.roomCode || room.id}${tokenQuery}`;
-    navigator.clipboard?.writeText(shareUrl);
+  const handleCopyLink = useCallback((room) => {
+    copyRoomInviteLink(room.roomCode || room.id, room.inviteToken);
     setCopiedRoomId(room.id);
     setTimeout(() => setCopiedRoomId(null), 2000);
-  };
+  }, []);
 
   const handleEndRoom = async (roomId) => {
     if (!window.confirm('Are you sure you want to end this room for all participants?')) return;
     try {
       await roomApi.endRoom(roomId);
-      fetchMyRooms();
+      reload(true);
     } catch (err) {
       alert(err.message || 'Failed to end room.');
     }
@@ -126,7 +77,7 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
 
       {/* 2. Filter Navigation Chips */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {filterTabs.map((tab) => {
+        {FILTER_TABS.map((tab) => {
           const isActive = activeFilter === tab.key;
           return (
             <button
@@ -295,17 +246,13 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
                                   className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--color-surface-secondary)]/70"
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    {p.avatar ? (
-                                      <img
-                                        src={p.avatar}
-                                        alt={p.name}
-                                        className="w-5 h-5 rounded-full object-cover shrink-0"
-                                      />
-                                    ) : (
-                                      <div className="w-5 h-5 rounded-full bg-[#543FE3] text-white text-[9px] font-bold flex items-center justify-center shrink-0">
-                                        {(p.name || 'U').charAt(0).toUpperCase()}
-                                      </div>
-                                    )}
+                                    <UserAvatar
+                                      src={p.avatar}
+                                      name={p.name || 'User'}
+                                      className="w-5 h-5 rounded-full shrink-0"
+                                      fallbackBg="bg-[#543FE3] text-white font-bold"
+                                      textSize="text-[9px]"
+                                    />
                                     <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
                                       {p.name || 'Collaborator'}
                                     </span>
@@ -336,7 +283,7 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
             <h3 className="font-heading font-bold text-base text-[var(--color-text-primary)]">
               {errorMessage
                 ? 'Unable to load rooms'
-                : `No rooms found in "${filterTabs.find((t) => t.key === activeFilter)?.label}"`}
+                : `No rooms found in "${FILTER_TABS.find((t) => t.key === activeFilter)?.label}"`}
             </h3>
             <p className="text-xs text-[var(--color-text-secondary)] max-w-sm mx-auto">
               {errorMessage || 'Start an instant study room or schedule a collaboration session for later.'}

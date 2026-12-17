@@ -1,19 +1,8 @@
 /**
  * WebRTC Session Description and ICE Candidate data interfaces (Node.js backend compatible)
  */
-export type RTCSessionDescriptionData = {
-  type: "offer" | "answer" | "pranswer" | "rollback";
-  sdp?: string;
-  [key: string]: unknown;
-} | unknown;
-
-export type RTCIceCandidateData = {
-  candidate?: string;
-  sdpMid?: string | null;
-  sdpMLineIndex?: number | null;
-  usernameFragment?: string | null;
-  [key: string]: unknown;
-} | unknown;
+export type RTCSessionDescriptionData = unknown;
+export type RTCIceCandidateData = unknown;
 
 /**
  * Room privacy and access metadata cached in memory
@@ -139,11 +128,6 @@ export interface KickPeerPayload {
   reason?: string;
 }
 
-export interface ToggleScreenSharePayload {
-  roomId: string;
-  isScreenSharing: boolean;
-}
-
 export interface MutePeerPayload {
   roomId: string;
   targetSocketId: string;
@@ -165,6 +149,7 @@ export interface RoomTimerState {
   endsAt: number | null; // Millisecond timestamp when running, or null when paused/stopped
   remainingSeconds: number; // Remaining time in seconds when paused or stopped
   isRunning: boolean;
+  serverNow?: number; // Server clock epoch ms at emission time for client clock-skew compensation
   startedBy?: {
     userId: string;
     name: string;

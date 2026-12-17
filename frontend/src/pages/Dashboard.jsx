@@ -12,13 +12,66 @@ import ExploreView from '../components/dashboard/ExploreView';
 import MyRoomsView from '../components/dashboard/MyRoomsView';
 import SettingsView from '../components/dashboard/SettingsView';
 import ThemeToggle from '../components/common/ThemeToggle';
+import UserAvatar from '../components/common/UserAvatar';
 import { useTheme } from '../context/ThemeContext';
 
+const NAV_ITEMS = [
+  {
+    name: 'Home',
+    path: '/dashboard',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        <polyline points="9 22 9 12 15 12 15 22" />
+      </svg>
+    ),
+  },
+  {
+    name: 'Explore',
+    path: '/dashboard/explore',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+    ),
+  },
+  {
+    name: 'My Rooms',
+    path: '/dashboard/my-rooms',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    ),
+  },
+  {
+    name: 'Activity',
+    path: '/dashboard/activity',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+      </svg>
+    ),
+  },
+  {
+    name: 'Settings',
+    path: '/dashboard/settings',
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    ),
+  },
+];
+
 // Main dashboard layout with views and navigation
-export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle } = {}) {
-  const { theme: contextTheme, toggleTheme: contextToggle } = useTheme();
-  const theme = propTheme || contextTheme;
-  const onToggleTheme = propToggle || contextToggle;
+export default function Dashboard() {
+  const { theme, toggleTheme: onToggleTheme } = useTheme();
   const { user } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState('join'); // 'join' | 'create'
@@ -62,8 +115,9 @@ export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle 
 
   // Close mobile drawer on Escape key
   useEffect(() => {
+    if (!mobileMenuOpen) return;
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && mobileMenuOpen) {
+      if (e.key === 'Escape') {
         setMobileMenuOpen(false);
       }
     };
@@ -91,63 +145,9 @@ export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle 
 
   const handleOpenCreate = () => {
     setModalMode('create');
-    setActiveRoomCode(`LR-${Math.floor(1000 + Math.random() * 9000)}`);
+    setActiveRoomCode('');
     setIsModalOpen(true);
   };
-
-  const navItems = [
-    {
-      name: 'Home',
-      path: '/dashboard',
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          <polyline points="9 22 9 12 15 12 15 22" />
-        </svg>
-      ),
-    },
-    {
-      name: 'Explore',
-      path: '/dashboard/explore',
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="8" />
-          <path d="m21 21-4.3-4.3" />
-        </svg>
-      ),
-    },
-    {
-      name: 'My Rooms',
-      path: '/dashboard/my-rooms',
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-      ),
-    },
-    {
-      name: 'Activity',
-      path: '/dashboard/activity',
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-        </svg>
-      ),
-    },
-    {
-      name: 'Settings',
-      path: '/dashboard/settings',
-      icon: (
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-        </svg>
-      ),
-    },
-  ];
 
   const isItemActive = (item) => {
     if (item.path === '/dashboard') {
@@ -158,7 +158,7 @@ export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle 
 
   const renderNavList = () => (
     <nav className="space-y-1.5">
-      {navItems.map((item) => {
+      {NAV_ITEMS.map((item) => {
         const active = isItemActive(item);
         return (
           <Link
@@ -360,17 +360,12 @@ export default function Dashboard({ theme: propTheme, onToggleTheme: propToggle 
               title="Go to Settings"
               aria-label="Go to Settings"
             >
-              {user?.avatar ? (
-                <img
-                  src={user.avatar}
-                  alt={user?.name || 'User'}
-                  className="w-9 h-9 rounded-full object-cover shadow-2xs"
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-full bg-[#543FE3] text-white font-bold flex items-center justify-center text-xs shadow-2xs">
-                  {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
-                </div>
-              )}
+              <UserAvatar
+                src={user?.avatar}
+                name={user?.name || 'User'}
+                className="w-9 h-9 rounded-full shadow-2xs"
+                fallbackBg="bg-[#543FE3] text-white font-bold"
+              />
             </button>
           </div>
         </header>

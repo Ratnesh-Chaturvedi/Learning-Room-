@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import prisma from "../../config/db.ts";
 import { roomStateManager } from "../state/roomState.manager.ts";
 import {
+  broadcastRoomTerminated,
   broadcastRoomUpdated,
   scheduleEmptyRoomTermination,
   cancelEmptyRoomTermination,
@@ -14,9 +15,141 @@ import type {
   WebRtcIceCandidatePayload,
   PeerUser,
   WaitingPeer,
+  KickPeerPayload,
   MutePeerPayload,
   MuteAllPayload,
+  RoomMeta,
 } from "../types/socket.types.ts";
+
+function emitScheduledStatus(socket: Socket, targetRooms: string[], meta: RoomMeta): void {
+  targetRooms.forEach((r) => socket.join(r));
+  socket.emit("room:scheduled", {
+    roomId: meta.id,
+    roomCode: meta.roomCode,
+    scheduledAt: meta.scheduledAt,
+    scheduledEndTime: meta.scheduledEndTime,
+    title: meta.title,
+    message: "This meeting is scheduled for a future time.",
+  });
+}
+
+function enqueueWaitingPeer(
+  io: Server,
+  socket: Socket,
+  canonicalId: string,
+  targetRooms: string[],
+  requestedRoomId: string,
+  waitingPeer: WaitingPeer,
+  message: string
+): void {
+  roomStateManager.addWaitingPeer(canonicalId, waitingPeer);
+  socket.emit("room:waiting", {
+    roomId: requestedRoomId,
+    message,
+    user: waitingPeer,
+    ...(waitingPeer.isRejoin ? { isRejoin: true } : {}),
+  });
+  io.to(targetRooms).emit("room:knock-request", waitingPeer);
+}
+
+function admitPeerToRoom(params: {
+  targetSocket: Socket;
+  requestedRoomId: string;
+  canonicalId: string;
+  canonicalCode: string;
+  peer: PeerUser;
+  isHost: boolean;
+  isKnockApproval?: boolean;
+}): void {
+  const { targetSocket, requestedRoomId, canonicalId, canonicalCode, peer, isHost, isKnockApproval } = params;
+  const existingPeers = roomStateManager.getRoomPeers(canonicalId);
+
+  roomStateManager.addPeer(canonicalId, peer);
+  roomStateManager.recordAttendance(canonicalId, {
+    userId: peer.userId,
+    name: peer.name,
+    avatar: peer.avatar,
+    joinedAt: peer.joinedAt,
+    isHost,
+  });
+
+  cancelEmptyRoomTermination(canonicalId);
+
+  const { targetRooms } = roomStateManager.getRoomChannels(requestedRoomId, targetSocket);
+  targetRooms.forEach((r) => targetSocket.join(r));
+
+  if (peer.userId && !peer.userId.startsWith("user-") && canonicalId) {
+    const dbTargetId = roomStateManager.getRoomMeta(canonicalId)?.id || canonicalId;
+    prisma.room
+      .update({
+        where: { id: dbTargetId },
+        data: { participants: { connect: { id: peer.userId } } },
+      })
+      .catch(() => {});
+  }
+
+  const existingPeersForClient = isKnockApproval
+    ? existingPeers
+    : existingPeers.filter((p) => p.socketId !== targetSocket.id && p.userId !== peer.userId);
+
+  if (isKnockApproval) {
+    targetSocket.emit("room:knock-approved", {
+      roomId: requestedRoomId,
+      self: peer,
+      peers: existingPeersForClient,
+    });
+  }
+
+  targetSocket.emit("webrtc:room-peers", {
+    self: peer,
+    peers: existingPeersForClient,
+  });
+  targetSocket.emit("chat:history", roomStateManager.getChatHistory(canonicalId));
+  targetSocket.emit("doubt:history", roomStateManager.getDoubts(canonicalId));
+
+  const currentTimer = roomStateManager.getRoomTimer(canonicalId);
+  if (currentTimer) {
+    targetSocket.emit("timer:sync", { ...currentTimer, serverNow: Date.now() });
+  }
+
+  targetSocket.to(targetRooms).emit("webrtc:peer-joined", peer);
+
+  const label = isKnockApproval ? `[Knock Queue] Host approved` : `[WebRTC] Peer`;
+  console.log(
+    `${label} ${peer.name} (${targetSocket.id}) admitted to room ${canonicalCode} (${canonicalId}). Total: ${existingPeers.length + 1}`
+  );
+}
+
+function isSenderBannedInRoom(socket: Socket): { roomId?: string; banned: boolean } {
+  const roomId = roomStateManager.getRoomIdBySocketId(socket.id);
+  const userId = socket.data?.userId || socket.data?.user?.id;
+  return {
+    roomId,
+    banned: Boolean(roomId && roomStateManager.isUserBanned(roomId, userId, socket.id)),
+  };
+}
+
+function applyRemoteMute(
+  io: Server,
+  canonicalId: string,
+  targetRooms: string[],
+  targetSocketId: string,
+  fallbackUserId: string,
+  reason: string
+): void {
+  const updated = roomStateManager.updatePeerMedia(canonicalId, targetSocketId, {
+    isAudioMuted: true,
+  });
+  const targetSocket = io.sockets.sockets.get(targetSocketId);
+  if (targetSocket) {
+    targetSocket.emit("media:force-mute", { reason });
+  }
+  io.to(targetRooms).emit("media:audio-status-changed", {
+    socketId: targetSocketId,
+    userId: updated?.userId || fallbackUserId,
+    isAudioMuted: true,
+  });
+}
 
 export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
   // Join room
@@ -59,7 +192,6 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     let isHost = false;
     let isAlreadyParticipant = false;
     let hasValidInvite = false;
-    let roomFoundInDb = false;
     let hostCreatorId: string | null = null;
     let canonicalId: string = cachedMeta?.id || roomId.trim();
     let canonicalCode: string = cachedMeta?.roomCode || roomId.trim().toUpperCase();
@@ -68,30 +200,21 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       hostCreatorId = cachedMeta.creatorId || null;
       isPrivate = cachedMeta.isPrivate;
       isHost = cachedMeta.creatorId === userId;
+      isAlreadyParticipant = Boolean(
+        userId &&
+          roomStateManager.getAttendance(canonicalId).some((attendee) => attendee.userId === userId)
+      );
       hasValidInvite = Boolean(
         cachedMeta.inviteToken && inviteToken && cachedMeta.inviteToken === inviteToken
       );
 
-      // Intercept scheduled room if start time has not arrived yet
       if (cachedMeta.status === "SCHEDULED" && cachedMeta.scheduledAt) {
-        const scheduledTime = new Date(cachedMeta.scheduledAt).getTime();
-        if (scheduledTime <= Date.now()) {
+        if (new Date(cachedMeta.scheduledAt).getTime() <= Date.now()) {
           cachedMeta.status = "ACTIVE";
           roomStateManager.setRoomMeta(cachedMeta.id, cachedMeta);
         } else {
-          socket.join(canonicalId);
-          socket.join(canonicalCode);
-          if (roomId !== canonicalId && roomId !== canonicalCode) {
-            socket.join(roomId);
-          }
-          socket.emit("room:scheduled", {
-            roomId: cachedMeta.id,
-            roomCode: cachedMeta.roomCode,
-            scheduledAt: cachedMeta.scheduledAt,
-            scheduledEndTime: cachedMeta.scheduledEndTime,
-            title: cachedMeta.title,
-            message: "This meeting is scheduled for a future time.",
-          });
+          const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
+          emitScheduledStatus(socket, targetRooms, cachedMeta);
           return;
         }
       }
@@ -118,11 +241,9 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
             return DB_LOOKUP_ERROR;
           });
 
-        // Allow up to 8s for remote Neon DB lookups before timing out
         const timeoutPromise = new Promise<typeof DB_LOOKUP_TIMEOUT>((resolve) =>
           setTimeout(() => resolve(DB_LOOKUP_TIMEOUT), 8000)
         );
-
         const lookupResult = await Promise.race([dbLookupPromise, timeoutPromise]);
 
         if (typeof lookupResult === "symbol") {
@@ -132,187 +253,117 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
         }
 
         const room = lookupResult;
-
-        if (room) {
-          // If room in DB has ended, reject immediately
-          if (room.status === "ENDED") {
-            roomStateManager.markRoomEnded(room.id);
-            roomStateManager.markRoomEnded(room.roomCode);
-            socket.emit("room:terminated", {
-              roomId,
-              reason: "This room session has already been ended by the host.",
-            });
-            return;
-          }
-
-          roomFoundInDb = true;
-          canonicalId = room.id;
-          canonicalCode = room.roomCode.toUpperCase();
-          hostCreatorId = room.creatorId;
-          isPrivate = room.isPrivate;
-          isHost = room.creatorId === userId;
-          isAlreadyParticipant = room.participants.some((p: { id: string }) => p.id === userId);
-          hasValidInvite = Boolean(
-            room.inviteToken && inviteToken && room.inviteToken === inviteToken
-          );
-
-          // Check if room is scheduled for the future
-          if (room.status === "SCHEDULED" && room.scheduledAt) {
-            const now = new Date();
-            if (room.scheduledAt <= now) {
-              await prisma.room
-                .update({
-                  where: { id: room.id },
-                  data: { status: "ACTIVE" },
-                })
-                .catch(() => {});
-              room.status = "ACTIVE";
-              broadcastRoomUpdated(room.id, room.roomCode, {
-                status: "ACTIVE",
-                message: "Room is now active.",
-              });
-            } else {
-              const scheduledMeta = {
-                id: room.id,
-                roomCode: room.roomCode,
-                isPrivate: room.isPrivate,
-                creatorId: room.creatorId,
-                inviteToken: room.inviteToken,
-                status: room.status,
-                scheduledAt: room.scheduledAt,
-                scheduledEndTime: room.scheduledEndTime,
-                title: room.title,
-              };
-
-              roomStateManager.setRoomMeta(room.id, scheduledMeta);
-              roomStateManager.setRoomMeta(room.roomCode, scheduledMeta);
-              roomStateManager.setRoomMeta(roomId, scheduledMeta);
-
-              socket.join(canonicalId);
-              socket.join(canonicalCode);
-              if (roomId !== canonicalId && roomId !== canonicalCode) {
-                socket.join(roomId);
-              }
-
-              socket.emit("room:scheduled", {
-                roomId: room.id,
-                roomCode: room.roomCode,
-                scheduledAt: room.scheduledAt,
-                scheduledEndTime: room.scheduledEndTime,
-                title: room.title,
-                message: "This meeting is scheduled for a future time.",
-              });
-              return;
-            }
-          }
-
-          const roomMeta = {
-            id: room.id,
-            roomCode: room.roomCode,
-            isPrivate: room.isPrivate,
-            creatorId: room.creatorId,
-            inviteToken: room.inviteToken,
-            status: room.status,
-            scheduledAt: room.scheduledAt,
-            scheduledEndTime: room.scheduledEndTime,
-            title: room.title,
-          };
-
-          roomStateManager.setRoomMeta(room.id, roomMeta);
-          roomStateManager.setRoomMeta(room.roomCode, roomMeta);
-          roomStateManager.setRoomMeta(roomId, roomMeta);
-        } else {
-          // Room not found in DB: reject join with room:not-found
+        if (!room) {
           socket.emit("room:not-found", {
             roomId: roomId.trim().toUpperCase(),
             message: `The room '${roomId.trim().toUpperCase()}' does not exist.`,
           });
           return;
         }
-      } catch (err) {
-        console.warn("[WebRTC] DB lookup skipped or failed:", err);
-        const fallbackMeta = roomStateManager.getRoomMeta(roomId);
-        if (fallbackMeta) {
-          canonicalId = fallbackMeta.id;
-          canonicalCode = fallbackMeta.roomCode || fallbackMeta.id || roomId.trim().toUpperCase();
-          hostCreatorId = fallbackMeta.creatorId || null;
-          isPrivate = fallbackMeta.isPrivate;
-          isHost = fallbackMeta.creatorId === userId;
-        } else {
-          socket.emit("room:not-found", {
-            roomId: roomId.trim().toUpperCase(),
-            message: `The room '${roomId.trim().toUpperCase()}' does not exist or is unavailable.`,
+
+        if (room.status === "ENDED") {
+          roomStateManager.markRoomEnded(room.id);
+          socket.emit("room:terminated", {
+            roomId,
+            reason: "This room session has already been ended by the host.",
           });
           return;
         }
+
+        canonicalId = room.id;
+        canonicalCode = room.roomCode.toUpperCase();
+        hostCreatorId = room.creatorId;
+        isPrivate = room.isPrivate;
+        isHost = room.creatorId === userId;
+        isAlreadyParticipant = room.participants.some((p: { id: string }) => p.id === userId);
+        hasValidInvite = Boolean(room.inviteToken && inviteToken && room.inviteToken === inviteToken);
+
+        if (room.status === "SCHEDULED" && room.scheduledAt && room.scheduledAt <= new Date()) {
+          await prisma.room
+            .update({ where: { id: room.id }, data: { status: "ACTIVE" } })
+            .catch(() => {});
+          room.status = "ACTIVE";
+          broadcastRoomUpdated(room.id, room.roomCode, {
+            status: "ACTIVE",
+            message: "Room is now active.",
+          });
+        }
+
+        const roomMeta: RoomMeta = {
+          id: room.id,
+          roomCode: room.roomCode,
+          isPrivate: room.isPrivate,
+          creatorId: room.creatorId,
+          inviteToken: room.inviteToken,
+          status: room.status,
+          scheduledAt: room.scheduledAt,
+          scheduledEndTime: room.scheduledEndTime,
+          title: room.title,
+        };
+        roomStateManager.setRoomMeta(room.id, roomMeta);
+
+        if (room.status === "SCHEDULED" && room.scheduledAt && room.scheduledAt > new Date()) {
+          const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
+          emitScheduledStatus(socket, targetRooms, roomMeta);
+          return;
+        }
+      } catch (err) {
+        console.warn("[WebRTC] DB lookup skipped or failed:", err);
+        socket.emit("room:not-found", {
+          roomId: roomId.trim().toUpperCase(),
+          message: `The room '${roomId.trim().toUpperCase()}' does not exist or is unavailable.`,
+        });
+        return;
       }
     }
 
-    // Attach canonical IDs and user identity to socket data for fast cross-channel routing
     socket.data.canonicalId = canonicalId;
     socket.data.canonicalCode = canonicalCode;
     socket.data.userId = userId;
     socket.data.isHost = isHost;
     socket.data.hostCreatorId = hostCreatorId;
 
+    const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
+
     // Check if user was previously kicked/banned from this room
     if (roomStateManager.isUserBanned(canonicalId, userId, socket.id)) {
-      const rejoinWaitingPeer: WaitingPeer = {
-        socketId: socket.id,
-        userId,
-        name,
-        avatar,
-        requestedAt: new Date().toISOString(),
-        isRejoin: true,
-      };
-
-      roomStateManager.addWaitingPeer(canonicalId, rejoinWaitingPeer);
-
-      socket.emit("room:waiting", {
+      enqueueWaitingPeer(
+        io,
+        socket,
+        canonicalId,
+        targetRooms,
         roomId,
-        message: "You were previously removed from this meeting. A request has been sent to the host to allow you to rejoin.",
-        user: rejoinWaitingPeer,
-        isRejoin: true,
-      });
-
-      // Notify the host across all room channels
-      io.to(canonicalId).emit("room:knock-request", rejoinWaitingPeer);
-      io.to(canonicalCode).emit("room:knock-request", rejoinWaitingPeer);
-      if (roomId !== canonicalId && roomId !== canonicalCode) {
-        io.to(roomId).emit("room:knock-request", rejoinWaitingPeer);
-      }
-
+        {
+          socketId: socket.id,
+          userId,
+          name,
+          avatar,
+          requestedAt: new Date().toISOString(),
+          isRejoin: true,
+        },
+        "You were previously removed from this meeting. A request has been sent to the host to allow you to rejoin."
+      );
       console.log(`[Rejoin Queue] Kicked user ${name} (${socket.id}) requested rejoin for room ${canonicalCode}`);
       return;
     }
 
     // Private room knock gate
     if (isPrivate && !isHost && !isAlreadyParticipant && !hasValidInvite) {
-      const waitingPeer: WaitingPeer = {
-        socketId: socket.id,
-        userId,
-        name,
-        avatar,
-        requestedAt: new Date().toISOString(),
-      };
-
-      // Add to waiting queue under canonical room ID
-      roomStateManager.addWaitingPeer(canonicalId, waitingPeer);
-
-      // Notify the joining user that they are in the waiting room
-      socket.emit("room:waiting", {
+      enqueueWaitingPeer(
+        io,
+        socket,
+        canonicalId,
+        targetRooms,
         roomId,
-        message: "Waiting for the host to let you in...",
-        user: waitingPeer,
-      });
-
-      // Notify the host(s) across all room channels
-      io.to(canonicalId).emit("room:knock-request", waitingPeer);
-      io.to(canonicalCode).emit("room:knock-request", waitingPeer);
-      if (roomId !== canonicalId && roomId !== canonicalCode) {
-        io.to(roomId).emit("room:knock-request", waitingPeer);
-      }
-
+        {
+          socketId: socket.id,
+          userId,
+          name,
+          avatar,
+          requestedAt: new Date().toISOString(),
+        },
+        "Waiting for the host to let you in..."
+      );
       console.log(`[Knock Queue] ${name} (${socket.id}) is knocking to join private room ${canonicalCode}`);
       return;
     }
@@ -322,77 +373,24 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       typeof initialMediaState?.deskStatus === "string"
         ? initialMediaState.deskStatus.trim().slice(0, 48)
         : "";
-    const peer: PeerUser = {
-      socketId: socket.id,
-      userId,
-      name,
-      avatar,
-      isAudioMuted: initialMediaState?.isAudioMuted ?? false,
-      isVideoOff: initialMediaState?.isVideoOff ?? false,
-      isHandRaised: false,
-      ...(cleanDeskStatus ? { deskStatus: cleanDeskStatus } : {}),
-      joinedAt: new Date().toISOString(),
-    };
-
-    const existingPeers = roomStateManager.getRoomPeers(canonicalId);
-    roomStateManager.addPeer(canonicalId, peer);
-    roomStateManager.recordAttendance(canonicalId, {
-      userId,
-      name,
-      avatar,
-      joinedAt: peer.joinedAt,
+    admitPeerToRoom({
+      targetSocket: socket,
+      requestedRoomId: roomId,
+      canonicalId,
+      canonicalCode,
       isHost,
+      peer: {
+        socketId: socket.id,
+        userId,
+        name,
+        avatar,
+        isAudioMuted: initialMediaState?.isAudioMuted ?? false,
+        isVideoOff: initialMediaState?.isVideoOff ?? false,
+        isHandRaised: false,
+        ...(cleanDeskStatus ? { deskStatus: cleanDeskStatus } : {}),
+        joinedAt: new Date().toISOString(),
+      },
     });
-
-    // Cancel any pending empty-room 5-minute auto-termination countdown
-    cancelEmptyRoomTermination(canonicalId);
-    if (canonicalCode) cancelEmptyRoomTermination(canonicalCode);
-    if (roomId !== canonicalId && roomId !== canonicalCode) {
-      cancelEmptyRoomTermination(roomId);
-    }
-
-    // Join all channel aliases
-    const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
-    targetRooms.forEach((r) => socket.join(r));
-
-    // Persist participant membership in DB even when metadata was served from cache
-    if (userId && !userId.startsWith("user-") && canonicalId) {
-      const dbTargetId = roomStateManager.getRoomMeta(canonicalId)?.id || canonicalId;
-      prisma.room
-        .update({
-          where: { id: dbTargetId },
-          data: { participants: { connect: { id: userId } } },
-        })
-        .catch(() => {});
-    }
-
-    // Reply to joining peer with list of existing peers (excluding self by socketId and userId)
-    const existingPeersForClient = existingPeers.filter(
-      (p) => p.socketId !== socket.id && (!userId || p.userId !== userId)
-    );
-    socket.emit("webrtc:room-peers", {
-      self: peer,
-      peers: existingPeersForClient,
-    });
-
-    // Announce new peer across all channel aliases
-    socket.to(targetRooms).emit("webrtc:peer-joined", peer);
-
-    // Deliver chat history from canonical ID
-    const chatHistory = roomStateManager.getChatHistory(canonicalId);
-    socket.emit("chat:history", chatHistory);
-
-    // Deliver Doubt Board history from canonical ID
-    const doubtHistory = roomStateManager.getDoubts(canonicalId);
-    socket.emit("doubt:history", doubtHistory);
-
-    // Deliver active shared Pomodoro timer state if exists
-    const currentTimer = roomStateManager.getRoomTimer(canonicalId);
-    if (currentTimer) {
-      socket.emit("timer:sync", currentTimer);
-    }
-
-    console.log(`[WebRTC] Peer ${peer.name} (${socket.id}) admitted to room ${canonicalCode} (${canonicalId}). Total: ${existingPeers.length + 1}`);
   });
 
   // Approve knock request
@@ -404,93 +402,32 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const meta = roomStateManager.getRoomMeta(canonicalId);
     const canonicalCode = meta?.roomCode || canonicalId;
 
-    // Remove from waiting queue
     const waitingPeer = roomStateManager.removeWaitingPeer(canonicalId, targetSocketId);
     if (!waitingPeer) return;
 
     const targetSocket = io.sockets.sockets.get(targetSocketId);
     if (!targetSocket) return;
 
-    // Convert waiting peer into active room peer
-    const peer: PeerUser = {
-      socketId: waitingPeer.socketId,
-      userId: waitingPeer.userId,
-      name: waitingPeer.name,
-      avatar: waitingPeer.avatar,
-      isAudioMuted: false,
-      isVideoOff: false,
-      isHandRaised: false,
-      joinedAt: new Date().toISOString(),
-    };
-
-    // Clear any previous kick/ban records so the admitted participant can interact freely
     roomStateManager.unbanUser(canonicalId, waitingPeer.userId, targetSocketId);
-    if (canonicalCode) {
-      roomStateManager.unbanUser(canonicalCode, waitingPeer.userId, targetSocketId);
-    }
 
-    const existingPeers = roomStateManager.getRoomPeers(canonicalId);
-    roomStateManager.addPeer(canonicalId, peer);
-    roomStateManager.recordAttendance(canonicalId, {
-      userId: peer.userId,
-      name: peer.name,
-      avatar: peer.avatar,
-      joinedAt: peer.joinedAt,
+    admitPeerToRoom({
+      targetSocket,
+      requestedRoomId: roomId,
+      canonicalId,
+      canonicalCode,
       isHost: false,
+      isKnockApproval: true,
+      peer: {
+        socketId: waitingPeer.socketId,
+        userId: waitingPeer.userId,
+        name: waitingPeer.name,
+        avatar: waitingPeer.avatar,
+        isAudioMuted: false,
+        isVideoOff: false,
+        isHandRaised: false,
+        joinedAt: new Date().toISOString(),
+      },
     });
-
-    // Cancel any pending empty-room 5-minute auto-termination countdown
-    cancelEmptyRoomTermination(canonicalId);
-    if (canonicalCode) cancelEmptyRoomTermination(canonicalCode);
-    if (roomId !== canonicalId && roomId !== canonicalCode) {
-      cancelEmptyRoomTermination(roomId);
-    }
-
-    // Join all channel aliases
-    const { targetRooms } = roomStateManager.getRoomChannels(roomId, targetSocket);
-    targetRooms.forEach((r) => targetSocket.join(r));
-
-    // Notify approved user that they have been admitted immediately
-    targetSocket.emit("room:knock-approved", {
-      roomId,
-      self: peer,
-      peers: existingPeers,
-    });
-
-    // Also emit webrtc:room-peers to ensure peer-to-peer WebRTC mesh connects immediately
-    targetSocket.emit("webrtc:room-peers", {
-      self: peer,
-      peers: existingPeers,
-    });
-
-    // Deliver chat history to newly admitted peer
-    const chatHistory = roomStateManager.getChatHistory(canonicalId);
-    targetSocket.emit("chat:history", chatHistory);
-
-    // Deliver Doubt Board history to newly admitted peer
-    const doubtHistory = roomStateManager.getDoubts(canonicalId);
-    targetSocket.emit("doubt:history", doubtHistory);
-
-    // Deliver active shared Pomodoro timer state if exists
-    const currentTimer = roomStateManager.getRoomTimer(canonicalId);
-    if (currentTimer) {
-      targetSocket.emit("timer:sync", currentTimer);
-    }
-
-    // Broadcast new peer to all existing peers across channels
-    targetSocket.to(targetRooms).emit("webrtc:peer-joined", peer);
-
-    // Record in DB participants asynchronously (fire-and-forget, non-blocking)
-    if (peer.userId && !peer.userId.startsWith("user-")) {
-      prisma.room
-        .update({
-          where: { id: canonicalId },
-          data: { participants: { connect: { id: peer.userId } } },
-        })
-        .catch(() => {});
-    }
-
-    console.log(`[Knock Queue] Host approved ${peer.name} (${targetSocketId}) into room ${canonicalCode}`);
   });
 
   // Deny knock request
@@ -525,14 +462,10 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const { targetSocketId, sdp } = payload;
     if (!targetSocketId || !sdp) return;
 
-    const roomId = roomStateManager.getRoomIdBySocketId(socket.id);
-    const userId = socket.data?.userId || socket.data?.user?.id;
-    if (roomId && roomStateManager.isUserBanned(roomId, userId, socket.id)) {
-      return;
-    }
+    const { roomId, banned } = isSenderBannedInRoom(socket);
+    if (banned) return;
 
     const callerPeer = roomId ? roomStateManager.getPeer(roomId, socket.id) : null;
-
     io.to(targetSocketId).emit("webrtc:offer", {
       callerSocketId: socket.id,
       sdp,
@@ -544,12 +477,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
   socket.on("webrtc:answer", (payload: WebRtcAnswerPayload) => {
     const { targetSocketId, sdp } = payload;
     if (!targetSocketId || !sdp) return;
-
-    const roomId = roomStateManager.getRoomIdBySocketId(socket.id);
-    const userId = socket.data?.userId || socket.data?.user?.id;
-    if (roomId && roomStateManager.isUserBanned(roomId, userId, socket.id)) {
-      return;
-    }
+    if (isSenderBannedInRoom(socket).banned) return;
 
     io.to(targetSocketId).emit("webrtc:answer", {
       responderSocketId: socket.id,
@@ -561,12 +489,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
   socket.on("webrtc:ice-candidate", (payload: WebRtcIceCandidatePayload) => {
     const { targetSocketId, candidate } = payload;
     if (!targetSocketId || !candidate) return;
-
-    const roomId = roomStateManager.getRoomIdBySocketId(socket.id);
-    const userId = socket.data?.userId || socket.data?.user?.id;
-    if (roomId && roomStateManager.isUserBanned(roomId, userId, socket.id)) {
-      return;
-    }
+    if (isSenderBannedInRoom(socket).banned) return;
 
     io.to(targetSocketId).emit("webrtc:ice-candidate", {
       senderSocketId: socket.id,
@@ -577,28 +500,19 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
   // Leave room
   socket.on("webrtc:leave-room", () => {
     const { roomId, removedPeer, wasWaiting, remainingPeers } = roomStateManager.removePeer(socket.id);
-    if (roomId) {
-      const meta = roomStateManager.getRoomMeta(roomId);
-      const canonicalCode = meta?.roomCode;
+    if (!roomId) return;
 
-      socket.leave(roomId);
-      if (canonicalCode) socket.leave(canonicalCode);
+    const { targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
+    targetRooms.forEach((r) => socket.leave(r));
 
-      if (!wasWaiting && removedPeer) {
-        const leavePayload = {
-          socketId: socket.id,
-          userId: removedPeer.userId,
-        };
+    if (!wasWaiting && removedPeer) {
+      io.to(targetRooms).emit("webrtc:peer-left", {
+        socketId: socket.id,
+        userId: removedPeer.userId,
+      });
 
-        io.to(roomId).emit("webrtc:peer-left", leavePayload);
-        if (canonicalCode && canonicalCode !== roomId) {
-          io.to(canonicalCode).emit("webrtc:peer-left", leavePayload);
-        }
-
-        // If no participants remain in the live room, begin the 5-minute auto-termination countdown
-        if (remainingPeers.length === 0) {
-          scheduleEmptyRoomTermination(roomId);
-        }
+      if (remainingPeers.length === 0) {
+        scheduleEmptyRoomTermination(roomId);
       }
     }
   });
@@ -608,284 +522,163 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const { roomId } = payload;
     if (!roomId) return;
 
-    const canonicalId = socket.data?.canonicalId || roomStateManager.getCanonicalKey(roomId);
-    const meta = roomStateManager.getRoomMeta(canonicalId);
-    const canonicalCode = socket.data?.canonicalCode || meta?.roomCode || canonicalId;
-    const joinedUsers = roomStateManager.getAttendance(canonicalId);
+    const { canonicalId, canonicalCode } = roomStateManager.getRoomChannels(roomId, socket);
+    const resolvedCode = canonicalCode || canonicalId;
 
-    // Mark room as ended in state manager cache
-    roomStateManager.markRoomEnded(canonicalId);
-    if (canonicalCode) roomStateManager.markRoomEnded(canonicalCode);
-    if (roomId !== canonicalId && roomId !== canonicalCode) {
-      roomStateManager.markRoomEnded(roomId);
-    }
-
-    const targetRooms = Array.from(
-      new Set(
-        [
-          canonicalId,
-          canonicalCode,
-          canonicalCode.toUpperCase(),
-          roomId,
-          roomId.trim().toUpperCase(),
-        ].filter(Boolean)
-      )
+    broadcastRoomTerminated(
+      canonicalId,
+      resolvedCode,
+      "The meeting host has ended this room session for everyone."
     );
-    const termPayload = {
-      roomId,
-      roomCode: canonicalCode,
-      reason: "The meeting host has ended this room session for everyone.",
-      endedAt: new Date().toISOString(),
-      joinedCount: joinedUsers.length,
-      joinedUsers,
-    };
 
-    targetRooms.forEach((r) => {
-      io.to(r).emit("room:terminated", termPayload);
-      io.to(r).emit("webrtc:peer-left", { socketId: "all", reason: "Room ended" });
-    });
-
-    // Evict all sockets from these room channels
-    for (const r of targetRooms) {
-      if (typeof io.in(r)?.socketsLeave === "function") {
-        io.in(r).socketsLeave(r);
-      }
-    }
-
-    // Persist termination in DB while preserving joined participants history
     prisma.room
       .findFirst({
-        where: {
-          OR: [{ id: canonicalId }, { roomCode: canonicalCode.toUpperCase() }],
-        },
+        where: { OR: [{ id: canonicalId }, { roomCode: resolvedCode.toUpperCase() }] },
         select: { id: true, createdAt: true },
       })
       .then((existingRoom) => {
-        if (existingRoom) {
-          const endedAt = new Date();
-          const duration = Math.max(
-            0,
-            Math.floor((endedAt.getTime() - existingRoom.createdAt.getTime()) / 1000)
-          );
-          return prisma.room.update({
-            where: { id: existingRoom.id },
-            data: {
-              status: "ENDED",
-              endedAt,
-              duration,
-            },
-          });
-        }
+        if (!existingRoom) return;
+        const endedAt = new Date();
+        const duration = Math.max(
+          0,
+          Math.floor((endedAt.getTime() - existingRoom.createdAt.getTime()) / 1000)
+        );
+        return prisma.room.update({
+          where: { id: existingRoom.id },
+          data: { status: "ENDED", endedAt, duration },
+        });
       })
       .catch(() => {});
 
-    console.log(`[WebRTC] Host ended room session: ${canonicalCode} (${canonicalId})`);
+    console.log(`[WebRTC] Host ended room session: ${resolvedCode} (${canonicalId})`);
   });
 
   // Kick participant
-  socket.on(
-    "room:kick-peer",
-    async (payload: {
-      roomId: string;
-      targetSocketId: string;
-      targetUserId?: string;
-      reason?: string;
-    }) => {
-      const { roomId, targetSocketId, targetUserId, reason } = payload;
-      if (!roomId || !targetSocketId) return;
+  socket.on("room:kick-peer", async (payload: KickPeerPayload) => {
+    const { roomId, targetSocketId, targetUserId, reason } = payload;
+    if (!roomId || !targetSocketId) return;
 
-      const canonicalId =
-        socket.data?.canonicalId || roomStateManager.getCanonicalKey(roomId) || roomId.trim().toUpperCase();
-      let meta = roomStateManager.getRoomMeta(canonicalId) || roomStateManager.getRoomMeta(roomId);
-      const canonicalCode =
-        socket.data?.canonicalCode || meta?.roomCode || canonicalId;
+    const { canonicalId, canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
+    const resolvedCode = canonicalCode || canonicalId;
+    const meta = roomStateManager.getRoomMeta(canonicalId);
 
-      // Verify host permission (sender is room creator, socket.data.user, or socket.data.userId)
-      const senderUserId = socket.data?.user?.id || socket.data?.userId;
-      let hostCreatorId = meta?.creatorId || socket.data?.hostCreatorId;
+    const senderUserId = socket.data?.user?.id || socket.data?.userId;
+    let hostCreatorId = meta?.creatorId || socket.data?.hostCreatorId;
 
-      if (!hostCreatorId && !socket.data?.isHost) {
-        try {
-          const dbRoom = await prisma.room
-            .findFirst({
-              where: {
-                OR: [
-                  { id: canonicalId },
-                  { id: roomId },
-                  { roomCode: canonicalCode.toUpperCase() },
-                  { roomCode: roomId.toUpperCase() },
-                ],
-              },
-              select: { creatorId: true },
-            })
-            .catch(() => null);
-          if (dbRoom) {
-            hostCreatorId = dbRoom.creatorId;
-          }
-        } catch {
-          // DB check ignored
-        }
-      }
-
-      const isHost = Boolean(
-        socket.data?.isHost ||
-        (hostCreatorId &&
-          senderUserId &&
-          (hostCreatorId === senderUserId || hostCreatorId === socket.data?.user?.id))
-      );
-
-      if (!isHost) {
-        socket.emit("room:error", {
-          message: "Only the room host can remove participants.",
-        });
-        return;
-      }
-
-      const targetSocket = io.sockets.sockets.get(targetSocketId);
-      const targetPeer =
-        roomStateManager.getPeer(canonicalId, targetSocketId) ||
-        roomStateManager.getPeer(roomId, targetSocketId);
-      const peerName = targetPeer?.name || "A participant";
-
-      // 1. Record ban so kicked user cannot rejoin this session without host approval
-      const bannedIdentifier = targetUserId || targetPeer?.userId || targetSocketId;
-      roomStateManager.banUser(canonicalId, bannedIdentifier);
-      if (targetPeer?.userId) roomStateManager.banUser(canonicalId, targetPeer.userId);
-      if (targetUserId) roomStateManager.banUser(canonicalId, targetUserId);
-      roomStateManager.banUser(canonicalId, targetSocketId);
-
-      if (canonicalCode && canonicalCode !== canonicalId) {
-        roomStateManager.banUser(canonicalCode, bannedIdentifier);
-        if (targetPeer?.userId) roomStateManager.banUser(canonicalCode, targetPeer.userId);
-        if (targetUserId) roomStateManager.banUser(canonicalCode, targetUserId);
-        roomStateManager.banUser(canonicalCode, targetSocketId);
-      }
-
-      // 2. Notify target peer and room channels that user was kicked
-      const kickReason =
-        reason || "You were removed from this meeting by the host.";
-      const kickPayload = {
-        roomId: canonicalCode,
-        targetSocketId,
-        targetUserId: targetUserId || targetPeer?.userId,
-        reason: kickReason,
-      };
-
-      if (targetSocket) {
-        targetSocket.data.isKicked = true;
-        targetSocket.emit("room:kicked", kickPayload);
-
-        // Eject target socket from all room channels
-        targetSocket.leave(canonicalId);
-        targetSocket.leave(canonicalCode);
-        if (roomId !== canonicalId && roomId !== canonicalCode) {
-          targetSocket.leave(roomId);
-        }
-
-        // Gracefully disconnect target socket after allowing packet to flush over TCP
-        setImmediate(() => {
-          try {
-            targetSocket.disconnect(false);
-          } catch {
-            // Ignore disconnect error
-          }
-        });
-      }
-
-      // 3. Remove peer from in-memory state manager
-      const { remainingPeers } = roomStateManager.removePeer(targetSocketId);
-
-      // 4. Notify remaining participants across all channel aliases and broadcast kick event
-      const targetRooms = Array.from(
-        new Set([canonicalId, canonicalCode, roomId].filter(Boolean))
-      );
-      io.to(targetRooms).emit("room:kicked", kickPayload);
-
-      const leavePayload = {
-        socketId: targetSocketId,
-        userId: targetUserId || targetPeer?.userId || targetSocketId,
-        kicked: true,
-        name: peerName,
-      };
-      io.to(targetRooms).emit("webrtc:peer-left", leavePayload);
-
-      // 5. Send system announcement into room chat
-      const systemMsg = {
-        id: crypto.randomUUID(),
-        roomId: canonicalId,
-        sender: {
-          id: "system",
-          name: "Host Moderation",
-          avatar: "",
-        },
-        text: `${peerName} was removed from the meeting by the host.`,
-        timestamp: new Date().toISOString(),
-      };
-      roomStateManager.addChatMessage(canonicalId, systemMsg);
-      io.to(targetRooms).emit("chat:new-message", systemMsg);
-
-      // 6. Confirm kick action to host client
-      socket.emit("room:kick-success", {
-        targetSocketId,
-        targetUserId: targetUserId || targetPeer?.userId,
-        name: peerName,
-      });
-
-      // 7. If no participants remain in the room, begin 5-minute empty countdown
-      if (remainingPeers.length === 0) {
-        scheduleEmptyRoomTermination(canonicalId);
-      }
-
-      console.log(
-        `[Kick] Host kicked ${peerName} (${targetSocketId}) from room ${canonicalCode}. Remaining: ${remainingPeers.length}`
-      );
+    if (!hostCreatorId && !socket.data?.isHost) {
+      const dbRoom = await prisma.room
+        .findFirst({
+          where: {
+            OR: [
+              { id: canonicalId },
+              { id: roomId },
+              { roomCode: resolvedCode.toUpperCase() },
+              { roomCode: roomId.toUpperCase() },
+            ],
+          },
+          select: { creatorId: true },
+        })
+        .catch(() => null);
+      if (dbRoom) hostCreatorId = dbRoom.creatorId;
     }
-  );
+
+    const isHost = Boolean(
+      socket.data?.isHost || (hostCreatorId && senderUserId && hostCreatorId === senderUserId)
+    );
+    if (!isHost) {
+      socket.emit("room:error", { message: "Only the room host can remove participants." });
+      return;
+    }
+
+    const targetSocket = io.sockets.sockets.get(targetSocketId);
+    const targetPeer =
+      roomStateManager.getPeer(canonicalId, targetSocketId) ||
+      roomStateManager.getPeer(roomId, targetSocketId);
+    const peerName = targetPeer?.name || "A participant";
+
+    const uniqueBanIds = Array.from(
+      new Set([targetUserId, targetPeer?.userId, targetSocketId].filter(Boolean) as string[])
+    );
+    uniqueBanIds.forEach((id) => roomStateManager.banUser(canonicalId, id));
+
+    const kickPayload = {
+      roomId: resolvedCode,
+      targetSocketId,
+      targetUserId: targetUserId || targetPeer?.userId,
+      reason: reason || "You were removed from this meeting by the host.",
+    };
+
+    if (targetSocket) {
+      targetSocket.data.isKicked = true;
+      targetSocket.emit("room:kicked", kickPayload);
+      targetRooms.forEach((r) => targetSocket.leave(r));
+      setImmediate(() => {
+        try {
+          targetSocket.disconnect(false);
+        } catch {
+          // Ignore disconnect error
+        }
+      });
+    }
+
+    const { remainingPeers } = roomStateManager.removePeer(targetSocketId);
+    io.to(targetRooms).emit("room:kicked", kickPayload);
+    io.to(targetRooms).emit("webrtc:peer-left", {
+      socketId: targetSocketId,
+      userId: targetUserId || targetPeer?.userId || targetSocketId,
+      kicked: true,
+      name: peerName,
+    });
+
+    const systemMsg = {
+      id: crypto.randomUUID(),
+      roomId: canonicalId,
+      sender: { id: "system", name: "Host Moderation", avatar: "" },
+      text: `${peerName} was removed from the meeting by the host.`,
+      timestamp: new Date().toISOString(),
+    };
+    roomStateManager.addChatMessage(canonicalId, systemMsg);
+    io.to(targetRooms).emit("chat:new-message", systemMsg);
+
+    socket.emit("room:kick-success", {
+      targetSocketId,
+      targetUserId: targetUserId || targetPeer?.userId,
+      name: peerName,
+    });
+
+    if (remainingPeers.length === 0) {
+      scheduleEmptyRoomTermination(canonicalId);
+    }
+
+    console.log(
+      `[Kick] Host kicked ${peerName} (${targetSocketId}) from room ${resolvedCode}. Remaining: ${remainingPeers.length}`
+    );
+  });
 
   // Remote mute participant
   socket.on("room:mute-peer", (payload: MutePeerPayload) => {
     const { roomId, targetSocketId } = payload;
     if (!roomId || !targetSocketId) return;
 
-    const canonicalId = socket.data?.canonicalId || roomStateManager.getCanonicalKey(roomId);
+    const { canonicalId, canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
     const meta = roomStateManager.getRoomMeta(canonicalId);
-    const canonicalCode = socket.data?.canonicalCode || meta?.roomCode || canonicalId;
-
-    const hostCreatorId = meta?.creatorId;
     const senderUserId = socket.data?.userId || socket.data?.user?.id;
-    const isHost = Boolean(
-      hostCreatorId && senderUserId && hostCreatorId === senderUserId
-    );
+    const isHost = Boolean(meta?.creatorId && senderUserId && meta.creatorId === senderUserId);
 
     if (!isHost) {
-      socket.emit("room:error", {
-        message: "Only the room host can mute participants.",
-      });
+      socket.emit("room:error", { message: "Only the room host can mute participants." });
       return;
     }
 
-    const updated = roomStateManager.updatePeerMedia(canonicalId, targetSocketId, {
-      isAudioMuted: true,
-    });
-
-    const targetSocket = io.sockets.sockets.get(targetSocketId);
-    if (targetSocket) {
-      targetSocket.emit("media:force-mute", {
-        reason: "You were muted by the meeting host.",
-      });
-    }
-
-    const targetRooms = Array.from(
-      new Set([canonicalId, canonicalCode, roomId].filter(Boolean))
+    applyRemoteMute(
+      io,
+      canonicalId,
+      targetRooms,
+      targetSocketId,
+      targetSocketId,
+      "You were muted by the meeting host."
     );
-
-    io.to(targetRooms).emit("media:audio-status-changed", {
-      socketId: targetSocketId,
-      userId: updated?.userId || targetSocketId,
-      isAudioMuted: true,
-    });
-
-    console.log(`[Host Moderation] Host muted peer ${targetSocketId} in room ${canonicalCode}`);
+    console.log(`[Host Moderation] Host muted peer ${targetSocketId} in room ${canonicalCode || canonicalId}`);
   });
 
   // Remote mute all participants
@@ -893,48 +686,30 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const { roomId } = payload;
     if (!roomId) return;
 
-    const canonicalId = socket.data?.canonicalId || roomStateManager.getCanonicalKey(roomId);
+    const { canonicalId, canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
     const meta = roomStateManager.getRoomMeta(canonicalId);
-    const canonicalCode = socket.data?.canonicalCode || meta?.roomCode || canonicalId;
-
-    const hostCreatorId = meta?.creatorId;
     const senderUserId = socket.data?.userId || socket.data?.user?.id;
-    const isHost = Boolean(
-      hostCreatorId && senderUserId && hostCreatorId === senderUserId
-    );
+    const isHost = Boolean(meta?.creatorId && senderUserId && meta.creatorId === senderUserId);
 
     if (!isHost) {
-      socket.emit("room:error", {
-        message: "Only the room host can mute all participants.",
-      });
+      socket.emit("room:error", { message: "Only the room host can mute all participants." });
       return;
     }
 
-    const allPeers = roomStateManager.getRoomPeers(canonicalId);
-    const targetRooms = Array.from(
-      new Set([canonicalId, canonicalCode, roomId].filter(Boolean))
-    );
-
-    allPeers.forEach((p) => {
+    roomStateManager.getRoomPeers(canonicalId).forEach((p) => {
       if (p.socketId !== socket.id) {
-        roomStateManager.updatePeerMedia(canonicalId, p.socketId, {
-          isAudioMuted: true,
-        });
-        const peerSocket = io.sockets.sockets.get(p.socketId);
-        if (peerSocket) {
-          peerSocket.emit("media:force-mute", {
-            reason: "All participants have been muted by the host.",
-          });
-        }
-        io.to(targetRooms).emit("media:audio-status-changed", {
-          socketId: p.socketId,
-          userId: p.userId,
-          isAudioMuted: true,
-        });
+        applyRemoteMute(
+          io,
+          canonicalId,
+          targetRooms,
+          p.socketId,
+          p.userId,
+          "All participants have been muted by the host."
+        );
       }
     });
 
-    console.log(`[Host Moderation] Host muted all participants in room ${canonicalCode}`);
+    console.log(`[Host Moderation] Host muted all participants in room ${canonicalCode || canonicalId}`);
   });
 };
 

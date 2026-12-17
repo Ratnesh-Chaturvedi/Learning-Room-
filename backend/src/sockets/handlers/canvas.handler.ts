@@ -1,11 +1,11 @@
 import type { Server, Socket } from "socket.io";
 import { roomStateManager } from "../state/roomState.manager.ts";
+import { rejectIfBannedSocket } from "../utils/roomAuth.ts";
 
 export interface CanvasUpdatePayload {
   roomId: string;
   elements: unknown[];
   files?: Record<string, unknown>;
-  appState?: Record<string, unknown>;
 }
 
 export interface CanvasPointerPayload {
@@ -29,22 +29,10 @@ export const registerCanvasHandlers = (_io: Server, socket: Socket) => {
 
     const { canonicalId, canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
     const userId = socket.data?.userId || socket.data?.user?.id;
+    if (rejectIfBannedSocket(socket, canonicalId, canonicalCode, userId)) return;
 
-    // Security Gate: Reject updates from kicked/banned users immediately
-    if (roomStateManager.isUserBanned(canonicalId, userId, socket.id)) {
-      socket.emit("room:kicked", {
-        roomId: canonicalCode || canonicalId,
-        reason: "You were removed from this meeting by the host.",
-      });
-      socket.disconnect(true);
-      return;
-    }
-
-    // Persist current scene elements and binary image files in room memory under canonical ID and code
+    // Persist current scene elements and binary image files under canonical key
     roomStateManager.setCanvasScene(canonicalId, elements, files);
-    if (canonicalCode && canonicalCode !== canonicalId) {
-      roomStateManager.setCanvasScene(canonicalCode, elements, files);
-    }
 
     // Relay to other peers across all channel aliases (prevent echo to sender)
     socket.to(targetRooms).emit("canvas:update", {
@@ -84,16 +72,7 @@ export const registerCanvasHandlers = (_io: Server, socket: Socket) => {
 
     const { canonicalId, canonicalCode, targetRooms } = roomStateManager.getRoomChannels(roomId, socket);
     const userId = socket.data?.userId || socket.data?.user?.id;
-
-    // Security Gate: Reject pointer updates from kicked/banned users immediately
-    if (roomStateManager.isUserBanned(canonicalId, userId, socket.id)) {
-      socket.emit("room:kicked", {
-        roomId: canonicalCode || canonicalId,
-        reason: "You were removed from this meeting by the host.",
-      });
-      socket.disconnect(true);
-      return;
-    }
+    if (rejectIfBannedSocket(socket, canonicalId, canonicalCode, userId)) return;
 
     socket.to(targetRooms).emit("canvas:pointer", {
       collaborator: {

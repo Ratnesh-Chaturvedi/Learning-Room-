@@ -2,6 +2,7 @@ import type { Request, Response, CookieOptions } from "express";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { ApiResponse } from "../utils/apiResponse.ts";
 import { ApiError } from "../utils/apiError.ts";
+import { requireAuthUser } from "../utils/request.utils.ts";
 import { AuthService } from "../services/auth.service.ts";
 import { env } from "../config/env.ts";
 
@@ -81,17 +82,15 @@ export const googleCredentialLogin = asyncHandler(async (req: Request, res: Resp
 
 // GET /api/v1/auth/me - Current user profile
 export const getCurrentUser = asyncHandler(async (req: Request, res: Response) => {
-  if (!req.user) {
-    throw new ApiError(401, "Not authenticated");
-  }
+  const user = requireAuthUser(req, "Not authenticated");
 
   res.status(200).json(
     new ApiResponse(200, "User profile retrieved successfully", {
-      id: req.user.id,
-      name: req.user.name,
-      email: req.user.email,
-      avatar: req.user.avatar,
-      createdAt: req.user.createdAt,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      avatar: user.avatar,
+      createdAt: user.createdAt,
     })
   );
 });

@@ -26,13 +26,23 @@ function sanitizeDurationMinutes(raw: unknown, fallback: number = DEFAULT_DURATI
 }
 
 /**
+ * Persists updated Pomodoro timer state and broadcasts synchronized `timer:sync` payload.
+ */
+function saveAndBroadcastTimer(
+  io: Server,
+  canonicalId: string,
+  targetRooms: string[],
+  timerState: RoomTimerState
+): void {
+  roomStateManager.setRoomTimer(canonicalId, timerState);
+  io.to(targetRooms).emit("timer:sync", timerState);
+}
+
+/**
  * Modular Socket.io handlers for the Synchronized Room Pomodoro Timer.
  * Provides target-timestamp-based synchronization with zero server CPU overhead.
  */
 export const registerTimerHandlers = (io: Server, socket: Socket): void => {
-  /**
-   * Starts a shared Pomodoro focus or break timer for the entire room.
-   */
   socket.on("timer:start", (payload: StartTimerPayload) => {
     const { roomId, durationMinutes = DEFAULT_DURATION_MINUTES, mode = "focus" } = payload || {};
     const ctx = getAuthorizedRoomContext(roomId, socket);
@@ -41,32 +51,25 @@ export const registerTimerHandlers = (io: Server, socket: Socket): void => {
     const validDuration = sanitizeDurationMinutes(durationMinutes, DEFAULT_DURATION_MINUTES);
     const validMode: TimerMode = mode === "break" ? "break" : "focus";
     const now = Date.now();
-    const endsAt = now + validDuration * 60 * 1000;
 
-    const timerState: RoomTimerState = {
+    saveAndBroadcastTimer(io, ctx.canonicalId, ctx.targetRooms, {
       roomId: ctx.canonicalId,
       mode: validMode,
       durationMinutes: validDuration,
-      endsAt,
+      endsAt: now + validDuration * 60 * 1000,
       remainingSeconds: validDuration * 60,
       isRunning: true,
+      serverNow: now,
       startedBy: {
         userId: ctx.userId || socket.id,
         name: ctx.userName,
       },
       lastUpdatedAt: new Date(now).toISOString(),
-    };
-
-    roomStateManager.setRoomTimer(ctx.canonicalId, timerState);
-    io.to(ctx.targetRooms).emit("timer:sync", timerState);
+    });
   });
 
-  /**
-   * Pauses the active room timer, freezing remaining seconds.
-   */
   socket.on("timer:pause", (payload: PauseTimerPayload) => {
-    const { roomId } = payload || {};
-    const ctx = getAuthorizedRoomContext(roomId, socket);
+    const ctx = getAuthorizedRoomContext(payload?.roomId, socket);
     if (!ctx) return;
 
     const currentTimer = roomStateManager.getRoomTimer(ctx.canonicalId);
@@ -77,51 +80,39 @@ export const registerTimerHandlers = (io: Server, socket: Socket): void => {
       ? Math.max(0, Math.round((currentTimer.endsAt - now) / 1000))
       : currentTimer.remainingSeconds;
 
-    const updatedTimer: RoomTimerState = {
+    saveAndBroadcastTimer(io, ctx.canonicalId, ctx.targetRooms, {
       ...currentTimer,
       isRunning: false,
       endsAt: null,
       remainingSeconds,
+      serverNow: now,
       lastUpdatedAt: new Date(now).toISOString(),
-    };
-
-    roomStateManager.setRoomTimer(ctx.canonicalId, updatedTimer);
-    io.to(ctx.targetRooms).emit("timer:sync", updatedTimer);
+    });
   });
 
-  /**
-   * Resumes a paused room timer from its frozen remaining seconds.
-   */
   socket.on("timer:resume", (payload: ResumeTimerPayload) => {
-    const { roomId } = payload || {};
-    const ctx = getAuthorizedRoomContext(roomId, socket);
+    const ctx = getAuthorizedRoomContext(payload?.roomId, socket);
     if (!ctx) return;
 
     const currentTimer = roomStateManager.getRoomTimer(ctx.canonicalId);
     if (!currentTimer || currentTimer.isRunning) return;
 
-    const remainingSec = currentTimer.remainingSeconds > 0
-      ? currentTimer.remainingSeconds
-      : currentTimer.durationMinutes * 60;
-
+    const remainingSec =
+      currentTimer.remainingSeconds > 0
+        ? currentTimer.remainingSeconds
+        : currentTimer.durationMinutes * 60;
     const now = Date.now();
-    const endsAt = now + remainingSec * 1000;
 
-    const updatedTimer: RoomTimerState = {
+    saveAndBroadcastTimer(io, ctx.canonicalId, ctx.targetRooms, {
       ...currentTimer,
       isRunning: true,
-      endsAt,
+      endsAt: now + remainingSec * 1000,
       remainingSeconds: remainingSec,
+      serverNow: now,
       lastUpdatedAt: new Date(now).toISOString(),
-    };
-
-    roomStateManager.setRoomTimer(ctx.canonicalId, updatedTimer);
-    io.to(ctx.targetRooms).emit("timer:sync", updatedTimer);
+    });
   });
 
-  /**
-   * Resets the room timer to its initial duration or a newly specified duration.
-   */
   socket.on("timer:reset", (payload: ResetTimerPayload) => {
     const { roomId, durationMinutes, mode } = payload || {};
     const ctx = getAuthorizedRoomContext(roomId, socket);
@@ -129,49 +120,47 @@ export const registerTimerHandlers = (io: Server, socket: Socket): void => {
 
     const currentTimer = roomStateManager.getRoomTimer(ctx.canonicalId);
     const fallbackDuration = currentTimer?.durationMinutes || DEFAULT_DURATION_MINUTES;
-    const targetDuration = durationMinutes !== undefined
-      ? sanitizeDurationMinutes(durationMinutes, fallbackDuration)
-      : fallbackDuration;
-
+    const targetDuration =
+      durationMinutes !== undefined
+        ? sanitizeDurationMinutes(durationMinutes, fallbackDuration)
+        : fallbackDuration;
     const targetMode: TimerMode =
-      mode === "break" ? "break" : mode === "focus" ? "focus" : (currentTimer?.mode || "focus");
+      mode === "break" ? "break" : mode === "focus" ? "focus" : currentTimer?.mode || "focus";
+    const now = Date.now();
 
-    const updatedTimer: RoomTimerState = {
+    saveAndBroadcastTimer(io, ctx.canonicalId, ctx.targetRooms, {
       roomId: ctx.canonicalId,
       mode: targetMode,
       durationMinutes: targetDuration,
       endsAt: null,
       remainingSeconds: targetDuration * 60,
       isRunning: false,
-      lastUpdatedAt: new Date().toISOString(),
-    };
-
-    roomStateManager.setRoomTimer(ctx.canonicalId, updatedTimer);
-    io.to(ctx.targetRooms).emit("timer:sync", updatedTimer);
+      serverNow: now,
+      lastUpdatedAt: new Date(now).toISOString(),
+    });
   });
 
-  /**
-   * Fetches the current room timer state on demand for admitted peers.
-   */
   socket.on("timer:get-state", (payload: { roomId: string }) => {
-    const { roomId } = payload || {};
-    const ctx = getAuthorizedRoomContext(roomId, socket);
+    const ctx = getAuthorizedRoomContext(payload?.roomId, socket);
     if (!ctx) return;
 
+    const now = Date.now();
     const currentTimer = roomStateManager.getRoomTimer(ctx.canonicalId);
-    if (currentTimer) {
-      socket.emit("timer:sync", currentTimer);
-    } else {
-      socket.emit("timer:sync", {
-        roomId: ctx.canonicalId,
-        mode: "focus",
-        durationMinutes: DEFAULT_DURATION_MINUTES,
-        endsAt: null,
-        remainingSeconds: DEFAULT_DURATION_MINUTES * 60,
-        isRunning: false,
-        lastUpdatedAt: new Date().toISOString(),
-      });
-    }
+    socket.emit(
+      "timer:sync",
+      currentTimer
+        ? { ...currentTimer, serverNow: now }
+        : {
+            roomId: ctx.canonicalId,
+            mode: "focus",
+            durationMinutes: DEFAULT_DURATION_MINUTES,
+            endsAt: null,
+            remainingSeconds: DEFAULT_DURATION_MINUTES * 60,
+            isRunning: false,
+            serverNow: now,
+            lastUpdatedAt: new Date(now).toISOString(),
+          }
+    );
   });
 };
 

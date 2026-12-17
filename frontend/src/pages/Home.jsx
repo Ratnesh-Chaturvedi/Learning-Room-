@@ -12,10 +12,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
 // Landing page with hero, features, and room showcase
-export default function Home({ theme: propTheme, onToggleTheme: propToggle } = {}) {
-  const { theme: contextTheme, toggleTheme: contextToggle } = useTheme();
-  const theme = propTheme || contextTheme;
-  const onToggleTheme = propToggle || contextToggle;
+export default function Home() {
+  const { theme, toggleTheme: onToggleTheme } = useTheme();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState('create'); // 'create' | 'join'
   const [activeRoomCode, setActiveRoomCode] = useState('');
@@ -77,13 +75,10 @@ export default function Home({ theme: propTheme, onToggleTheme: propToggle } = {
         <FeaturesSection />
 
         {/* Explore Rooms Showcase Section */}
-        <ExploreSection
-          onJoinRoom={handleJoinRoom}
-          onStartRoom={handleStartRoom}
-        />
+        <ExploreSection onJoinRoom={handleJoinRoom} />
 
         {/* About Learning Room Section */}
-        <AboutSection onStartRoom={handleStartRoom} />
+        <AboutSection />
       </main>
 
       {/* Footer Section */}

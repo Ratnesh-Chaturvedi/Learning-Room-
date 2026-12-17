@@ -4,17 +4,16 @@ import ThemeToggle from './ThemeToggle';
 import { learningRoomLogo } from '../../assets';
 import { useAuth } from '../../context/AuthContext';
 
+const NAV_LINKS = [
+  { name: 'Features', href: '/#features' },
+  { name: 'Explore', href: '/#explore' },
+  { name: 'About Us', href: '/#about' },
+];
+
 export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
-
-  // Actual navigation sections matching the landing page content
-  const navLinks = [
-    { name: 'Features', href: '/#features' },
-    { name: 'Explore', href: '/#explore' },
-    { name: 'About Us', href: '/#about' },
-  ];
 
   const handleNavClick = (e, href) => {
     if (window.location.pathname === '/' && href.startsWith('/#')) {
@@ -42,8 +41,9 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
 
   // Close mobile drawer on Escape key
   useEffect(() => {
+    if (!mobileMenuOpen) return;
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && mobileMenuOpen) {
+      if (e.key === 'Escape') {
         setMobileMenuOpen(false);
       }
     };
@@ -88,7 +88,7 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
 
           {/* Desktop Center Navigation Links */}
           <div className="hidden md:flex items-center gap-8 font-medium text-sm text-[var(--color-text-secondary)]">
-            {navLinks.map((item) => (
+            {NAV_LINKS.map((item) => (
               <a
                 key={item.name}
                 href={item.href}
@@ -215,7 +215,7 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
               <div className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-2 mb-2">
                 Navigation
               </div>
-              {navLinks.map((item) => (
+              {NAV_LINKS.map((item) => (
                 <a
                   key={item.name}
                   href={item.href}

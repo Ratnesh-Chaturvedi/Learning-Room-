@@ -26,7 +26,3 @@ export const verifyAccessToken = (token: string): TokenPayload => {
   return jwt.verify(token, env.JWT_SECRET) as TokenPayload;
 };
 
-export const verifyRefreshToken = (token: string): TokenPayload => {
-  return jwt.verify(token, env.REFRESH_TOKEN_SECRET) as TokenPayload;
-};
-

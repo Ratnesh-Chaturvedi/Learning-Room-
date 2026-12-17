@@ -1,3 +1,0 @@
-# Services
-Encapsulates core business logic, third-party integrations, and complex database queries decoupled from the HTTP transport layer.
-

@@ -36,15 +36,6 @@ export const roomApi = {
   // Subscribe to background revalidation updates for a room search query
   subscribeSearchRooms: (params = {}, cb) => subscribeCacheKey(getSearchRoomsKey(params), cb),
 
-  // Fetch standard room categories
-  getCategories: async (options = {}) => {
-    return cachedFetch(
-      'rooms:categories',
-      () => apiClient.get('/rooms/categories'),
-      { freshMs: 5 * 60 * 1000, ...options }
-    );
-  },
-
   // Get complete room details by code or ID (always live for accurate status)
   getRoomDetails: async (roomCode) => {
     return apiClient.get(`/rooms/${encodeURIComponent(roomCode)}`);
@@ -64,27 +55,6 @@ export const roomApi = {
     return res;
   },
 
-  // Register user as room participant
-  joinRoom: async (roomCode) => {
-    const res = await apiClient.post(`/rooms/${encodeURIComponent(roomCode)}/join`);
-    invalidateRoomLists();
-    return res;
-  },
-
-  // Remove user from room participants
-  leaveRoom: async (roomCode) => {
-    const res = await apiClient.post(`/rooms/${encodeURIComponent(roomCode)}/leave`);
-    invalidateRoomLists();
-    return res;
-  },
-
-  // Update room settings (Host only)
-  updateRoom: async (roomId, updates) => {
-    const res = await apiClient.patch(`/rooms/${roomId}`, updates);
-    invalidateRoomLists();
-    return res;
-  },
-
   // Start scheduled room early (Host only)
   startRoom: async (roomId) => {
     const res = await apiClient.patch(`/rooms/${roomId}/start`);
@@ -95,13 +65,6 @@ export const roomApi = {
   // End meeting room (Host only)
   endRoom: async (roomId) => {
     const res = await apiClient.patch(`/rooms/${roomId}/end`);
-    invalidateRoomLists();
-    return res;
-  },
-
-  // Regenerate private invite token (Host only)
-  regenerateInvite: async (roomId) => {
-    const res = await apiClient.post(`/rooms/${roomId}/regenerate-invite`);
     invalidateRoomLists();
     return res;
   },

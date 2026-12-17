@@ -21,7 +21,6 @@ export const broadcastRoomTerminated = (
 
   // 1. Mark in-memory state as ended so future join attempts are instantly rejected
   roomStateManager.markRoomEnded(roomId);
-  roomStateManager.markRoomEnded(roomCode);
 
   if (!socketServerInstance) return;
   const io = socketServerInstance;
@@ -75,12 +74,34 @@ export const broadcastRoomUpdated = (
   socketServerInstance.to(roomCode).emit("room:updated", updatedData);
 };
 
+export const terminateRoomRecord = async (
+  room: { id: string; roomCode: string; createdAt: Date },
+  reason: string,
+  endedAt: Date = new Date()
+) => {
+  const duration = Math.max(
+    0,
+    Math.floor((endedAt.getTime() - room.createdAt.getTime()) / 1000)
+  );
+
+  const updated = await prisma.room.update({
+    where: { id: room.id },
+    data: {
+      status: RoomStatus.ENDED,
+      endedAt,
+      duration,
+    },
+  });
+
+  broadcastRoomTerminated(room.id, room.roomCode, reason, endedAt, duration);
+  return updated;
+};
+
 // Auto-terminate expired rooms and activate scheduled rooms
 export const checkAndTerminateExpiredRooms = async () => {
   try {
     const now = new Date();
 
-    // 1. Auto-terminate expired rooms
     const expiredRooms = await prisma.room.findMany({
       where: {
         status: { in: [RoomStatus.ACTIVE, RoomStatus.SCHEDULED] },
@@ -89,31 +110,13 @@ export const checkAndTerminateExpiredRooms = async () => {
     });
 
     for (const room of expiredRooms) {
-      const endedAt = room.scheduledEndTime || now;
-      const duration = Math.max(
-        0,
-        Math.floor((endedAt.getTime() - room.createdAt.getTime()) / 1000)
-      );
-
-      await prisma.room.update({
-        where: { id: room.id },
-        data: {
-          status: RoomStatus.ENDED,
-          endedAt,
-          duration,
-        },
-      });
-
-      broadcastRoomTerminated(
-        room.id,
-        room.roomCode,
+      await terminateRoomRecord(
+        room,
         "Room scheduled duration has ended.",
-        endedAt,
-        duration
+        room.scheduledEndTime || now
       );
     }
 
-    // 2. Auto-activate scheduled rooms whose start time has arrived
     const readyScheduledRooms = await prisma.room.findMany({
       where: {
         status: RoomStatus.SCHEDULED,
@@ -124,9 +127,7 @@ export const checkAndTerminateExpiredRooms = async () => {
     for (const room of readyScheduledRooms) {
       await prisma.room.update({
         where: { id: room.id },
-        data: {
-          status: RoomStatus.ACTIVE,
-        },
+        data: { status: RoomStatus.ACTIVE },
       });
 
       broadcastRoomUpdated(room.id, room.roomCode, {
@@ -140,9 +141,21 @@ export const checkAndTerminateExpiredRooms = async () => {
 };
 
 let watcherInterval: NodeJS.Timeout | null = null;
-
-// Active empty-room auto-termination timers
 const emptyRoomTimers = new Map<string, NodeJS.Timeout>();
+
+function clearEmptyRoomTimerKeys(...keys: Array<string | undefined>): boolean {
+  let cleared = false;
+  for (const key of keys) {
+    if (!key) continue;
+    const timer = emptyRoomTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      emptyRoomTimers.delete(key);
+      cleared = true;
+    }
+  }
+  return cleared;
+}
 
 // Schedule 5-minute empty room auto-termination countdown
 export const scheduleEmptyRoomTermination = (
@@ -151,19 +164,10 @@ export const scheduleEmptyRoomTermination = (
 ): void => {
   if (!roomId) return;
   const canonicalKey = roomStateManager.getCanonicalKey(roomId) || roomId.trim().toUpperCase();
-
-  // Cancel any prior timer for this room to prevent duplicate execution
-  if (emptyRoomTimers.has(canonicalKey)) {
-    clearTimeout(emptyRoomTimers.get(canonicalKey)!);
-    emptyRoomTimers.delete(canonicalKey);
-  }
-
   const meta = roomStateManager.getRoomMeta(canonicalKey);
   const altKey = meta?.roomCode ? meta.roomCode.toUpperCase() : undefined;
-  if (altKey && emptyRoomTimers.has(altKey)) {
-    clearTimeout(emptyRoomTimers.get(altKey)!);
-    emptyRoomTimers.delete(altKey);
-  }
+
+  clearEmptyRoomTimerKeys(canonicalKey, altKey);
 
   console.log(
     `[Room Lifecycle] Room ${canonicalKey} is empty. Scheduled auto-termination in ${
@@ -175,7 +179,6 @@ export const scheduleEmptyRoomTermination = (
     emptyRoomTimers.delete(canonicalKey);
     if (altKey) emptyRoomTimers.delete(altKey);
 
-    // Double-check: ensure room remains strictly empty
     const currentPeers = roomStateManager.getRoomPeers(canonicalKey);
     if (currentPeers.length > 0) {
       console.log(
@@ -198,40 +201,16 @@ export const scheduleEmptyRoomTermination = (
         .catch(() => null);
 
       if (room && room.status === RoomStatus.ACTIVE) {
-        const endedAt = new Date();
-        const duration = Math.max(
-          0,
-          Math.floor((endedAt.getTime() - room.createdAt.getTime()) / 1000)
+        await terminateRoomRecord(
+          room,
+          "This room was automatically closed after being empty for 5 minutes."
+        ).catch((dbErr) =>
+          console.warn("[Room Lifecycle] Failed updating ended status in DB:", dbErr)
         );
-
-        await prisma.room
-          .update({
-            where: { id: room.id },
-            data: {
-              status: RoomStatus.ENDED,
-              endedAt,
-              duration,
-            },
-          })
-          .catch((dbErr) =>
-            console.warn("[Room Lifecycle] Failed updating ended status in DB:", dbErr)
-          );
-
-        broadcastRoomTerminated(
-          room.id,
-          room.roomCode,
-          "This room was automatically closed after being empty for 5 minutes.",
-          endedAt,
-          duration
-        );
-
         console.log(
           `[Room Lifecycle] Room ${room.roomCode} (${room.id}) successfully auto-terminated after 5 minutes empty.`
         );
       } else {
-        // In-memory or non-DB room cleanup
-        roomStateManager.markRoomEnded(canonicalKey);
-        if (altKey) roomStateManager.markRoomEnded(altKey);
         broadcastRoomTerminated(
           canonicalKey,
           altKey || canonicalKey,
@@ -256,35 +235,11 @@ export const cancelEmptyRoomTermination = (roomId: string): boolean => {
   const meta = roomStateManager.getRoomMeta(canonicalKey);
   const altKey = meta?.roomCode ? meta.roomCode.toUpperCase() : undefined;
 
-  let cancelled = false;
-
-  const timer1 = emptyRoomTimers.get(canonicalKey);
-  if (timer1) {
-    clearTimeout(timer1);
-    emptyRoomTimers.delete(canonicalKey);
-    cancelled = true;
-  }
-
-  if (altKey) {
-    const timer2 = emptyRoomTimers.get(altKey);
-    if (timer2) {
-      clearTimeout(timer2);
-      emptyRoomTimers.delete(altKey);
-      cancelled = true;
-    }
-  }
-
+  const cancelled = clearEmptyRoomTimerKeys(canonicalKey, altKey);
   if (cancelled) {
     console.log(`[Room Lifecycle] Cancelled empty room termination timer for room ${canonicalKey}.`);
   }
-
   return cancelled;
-};
-
-// Check if empty-room auto-termination is pending
-export const hasPendingEmptyRoomTermination = (roomId: string): boolean => {
-  const canonicalKey = roomStateManager.getCanonicalKey(roomId) || roomId.trim().toUpperCase();
-  return emptyRoomTimers.has(canonicalKey);
 };
 
 // Start periodic room expiration supervisor
@@ -298,11 +253,4 @@ export const startRoomExpirationWatcher = (intervalMs: number = 30000) => {
     watcherInterval.unref();
   }
   return watcherInterval;
-};
-
-export const stopRoomExpirationWatcher = () => {
-  if (watcherInterval) {
-    clearInterval(watcherInterval);
-    watcherInterval = null;
-  }
 };

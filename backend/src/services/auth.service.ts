@@ -10,69 +10,62 @@ const googleClient = new OAuth2Client(
   env.GOOGLE_CALLBACK_URL
 );
 
-export interface GoogleUserProfile {
-  googleId: string;
-  email: string;
-  name: string;
-  avatar?: string;
-}
-
 export class AuthService {
-  // Find or create user from verified Google payload and sign JWTs
-  private static async upsertGoogleUser(payload: {
-    sub: string;
+  private static issueTokens<T extends {
+    id: string;
     email: string;
-    name?: string;
-    picture?: string;
-  }) {
-    let user;
-    try {
-      user = await prisma.user.findFirst({
-        where: {
-          OR: [{ email: payload.email }, { googleId: payload.sub }],
-        },
-      });
-
-      if (user) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            googleId: payload.sub,
-            name: payload.name || user.name,
-            avatar: payload.picture || user.avatar,
-            email: payload.email,
-          },
-        });
-      } else {
-        user = await prisma.user.create({
-          data: {
-            googleId: payload.sub,
-            email: payload.email,
-            name: payload.name || "LearningRoom User",
-            avatar: payload.picture,
-          },
-        });
-      }
-    } catch (dbError) {
-      console.warn("[AuthService] Database unreachable, using local session user fallback:", dbError);
-      user = {
-        id: `usr_${payload.sub.slice(0, 16)}`,
-        googleId: payload.sub,
-        email: payload.email,
-        name: payload.name || "LearningRoom User",
-        avatar: payload.picture || null,
-      };
-    }
-
+    name?: string | null;
+    avatar?: string | null;
+  }>(user: T) {
     const accessToken = generateAccessToken({
       userId: user.id,
       email: user.email,
-      name: user.name,
+      name: user.name || undefined,
       avatar: user.avatar,
     });
     const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
-
     return { user, accessToken, refreshToken };
+  }
+
+  private static async upsertUserByGoogleProfile(
+    profile: { googleId: string; email: string; name: string; avatar?: string | null },
+    fallbackUserId: string
+  ) {
+    let user: {
+      id: string;
+      googleId: string | null;
+      email: string;
+      name: string;
+      avatar: string | null;
+    };
+    try {
+      const existing = await prisma.user.findFirst({
+        where: { OR: [{ email: profile.email }, { googleId: profile.googleId }] },
+      });
+
+      user = existing
+        ? await prisma.user.update({
+            where: { id: existing.id },
+            data: {
+              googleId: profile.googleId,
+              name: profile.name || existing.name,
+              avatar: profile.avatar ?? existing.avatar,
+              email: profile.email,
+            },
+          })
+        : await prisma.user.create({ data: profile });
+    } catch (dbError) {
+      console.warn("[AuthService] Database unreachable, using local session user fallback:", dbError);
+      user = {
+        id: fallbackUserId,
+        googleId: profile.googleId,
+        email: profile.email,
+        name: profile.name,
+        avatar: profile.avatar || null,
+      };
+    }
+
+    return this.issueTokens(user);
   }
 
   // Generate Google OAuth consent redirect URL
@@ -136,12 +129,15 @@ export class AuthService {
       }
 
       // 3. Upsert user in PostgreSQL & generate JWT tokens
-      return this.upsertGoogleUser({
-        sub: payload.sub,
-        email: payload.email,
-        name: payload.name,
-        picture: payload.picture,
-      });
+      return this.upsertUserByGoogleProfile(
+        {
+          googleId: payload.sub,
+          email: payload.email,
+          name: payload.name || "LearningRoom User",
+          avatar: payload.picture,
+        },
+        `usr_${payload.sub.slice(0, 16)}`
+      );
     } catch (error: unknown) {
       if (error instanceof ApiError) throw error;
       const message = error instanceof Error ? error.message : "Google authentication failed";
@@ -166,12 +162,15 @@ export class AuthService {
         throw new ApiError(400, "Invalid Google ID token payload.");
       }
 
-      return this.upsertGoogleUser({
-        sub: payload.sub,
-        email: payload.email,
-        name: payload.name,
-        picture: payload.picture,
-      });
+      return this.upsertUserByGoogleProfile(
+        {
+          googleId: payload.sub,
+          email: payload.email,
+          name: payload.name || "LearningRoom User",
+          avatar: payload.picture,
+        },
+        `usr_${payload.sub.slice(0, 16)}`
+      );
     } catch (error: unknown) {
       if (error instanceof ApiError) throw error;
       const message = error instanceof Error ? error.message : "Google ID token validation failed";
@@ -181,62 +180,24 @@ export class AuthService {
 
   // Generate database user & signed JWT for dev testing
   public static async processDevLogin(userNum: number = 1) {
-    const isUser1 = userNum !== 2;
-    const profile = isUser1
-      ? {
-          googleId: "dev-google-ratnesh-id-101",
-          name: "Ratnesh Chaturvedi",
-          email: "ratnesh@learningroom.app",
-          avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80",
-        }
-      : {
-          googleId: "dev-google-user-2",
-          name: "Ruchi Chaturvedi",
-          email: "ruchi@learningroom.app",
-          avatar: "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80",
-        };
+    const profile =
+      userNum !== 2
+        ? {
+            googleId: "dev-google-ratnesh-id-101",
+            name: "Ratnesh Chaturvedi",
+            email: "ratnesh@learningroom.app",
+            avatar:
+              "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80",
+          }
+        : {
+            googleId: "dev-google-user-2",
+            name: "Ruchi Chaturvedi",
+            email: "ruchi@learningroom.app",
+            avatar:
+              "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80",
+          };
 
-    let user;
-    try {
-      user = await prisma.user.findFirst({
-        where: {
-          OR: [{ email: profile.email }, { googleId: profile.googleId }],
-        },
-      });
-
-      if (user) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            name: profile.name,
-            avatar: profile.avatar,
-            email: profile.email,
-            googleId: profile.googleId,
-          },
-        });
-      } else {
-        user = await prisma.user.create({
-          data: profile,
-        });
-      }
-    } catch {
-      user = {
-        id: `dev-user-${userNum}`,
-        ...profile,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-    }
-
-    const accessToken = generateAccessToken({
-      userId: user.id,
-      email: user.email,
-      name: user.name,
-      avatar: user.avatar,
-    });
-    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
-
-    return { user, accessToken, refreshToken };
+    return this.upsertUserByGoogleProfile(profile, `dev-user-${userNum}`);
   }
 }
 

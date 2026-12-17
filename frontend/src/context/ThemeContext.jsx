@@ -2,9 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 
 const ThemeContext = createContext({
   theme: 'light',
-  isDark: false,
   toggleTheme: () => {},
-  setTheme: () => {},
 });
 
 const getInitialTheme = () => {
@@ -24,7 +22,7 @@ export function ThemeProvider({ children }) {
   useEffect(() => {
     try {
       localStorage.setItem('learningroom_theme', theme);
-    } catch (_e) {
+    } catch {
       // Ignore localStorage write errors
     }
     document.documentElement.setAttribute('data-theme', theme);
@@ -35,20 +33,12 @@ export function ThemeProvider({ children }) {
     setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
-  const setTheme = useCallback((newTheme) => {
-    if (newTheme === 'light' || newTheme === 'dark') {
-      setThemeState(newTheme);
-    }
-  }, []);
-
   const value = useMemo(
     () => ({
       theme,
-      isDark: theme === 'dark',
       toggleTheme,
-      setTheme,
     }),
-    [theme, toggleTheme, setTheme]
+    [theme, toggleTheme]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

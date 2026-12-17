@@ -117,48 +117,14 @@ export const AuthProvider = ({ children }) => {
     return () => window.removeEventListener('learningroom:auth-expired', handleAuthExpired);
   }, [saveSession]);
 
-  // Google One-Tap / ID Token login
-  const loginWithGoogle = useCallback(async (idToken) => {
-    setIsLoading(true);
-    try {
-      const response = await authApi.googleLogin(idToken);
-      const { user: loggedInUser, accessToken } = response.data;
-      saveSession(accessToken, loggedInUser);
-      return loggedInUser;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [saveSession]);
-
-  // Local / Developer login (authenticates dev user with real signed JWT from backend)
-  const loginDevUser = useCallback(async (userNum = 1) => {
-    setIsLoading(true);
-    try {
-      const response = await authApi.devLogin(userNum);
-      const { user: devUser, accessToken } = response.data;
-      saveSession(accessToken, devUser);
-      return devUser;
-    } catch (err) {
-      console.warn('[DevLogin] Backend dev login fallback:', err);
-      const fallbackUser = {
-        id: `dev-user-${userNum}`,
-        name: `Dev User ${userNum}`,
-        email: `dev${userNum}@learningroom.app`,
-      };
-      const fallbackToken = `dev_jwt_user_${userNum}`;
-      saveSession(fallbackToken, fallbackUser);
-      return fallbackUser;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [saveSession]);
-
   const updateUser = useCallback((updatedFields) => {
     setUser((prev) => {
       const merged = { ...prev, ...updatedFields };
       try {
         localStorage.setItem('learningroom_user', JSON.stringify(merged));
-      } catch {}
+      } catch {
+        // Ignore storage write errors
+      }
       return merged;
     });
   }, []);
@@ -179,12 +145,10 @@ export const AuthProvider = ({ children }) => {
       token,
       isAuthenticated: Boolean(token && user),
       isLoading,
-      loginWithGoogle,
-      loginDevUser,
       logout,
       updateUser,
     }),
-    [user, token, isLoading, loginWithGoogle, loginDevUser, logout, updateUser]
+    [user, token, isLoading, logout, updateUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
