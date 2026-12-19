@@ -55,6 +55,7 @@ const cleanDatabaseUrl = (process.env.DATABASE_URL || "")
 
 const rawEnv = {
   ...process.env,
+  CLIENT_URL: (process.env.CLIENT_URL || "").trim().replace(/\/+$/, "") || undefined,
   DATABASE_URL: cleanDatabaseUrl,
   CLOUDINARY_CLOUD_NAME: (process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUD_NAME || "").trim(),
   CLOUDINARY_API_KEY: (process.env.CLOUDINARY_API_KEY || process.env.API_KEY || "").trim(),

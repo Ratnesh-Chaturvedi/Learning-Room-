@@ -1,5 +1,6 @@
 import React from 'react';
 import { ratneshAvatar } from '../../assets';
+import { getDeskStatusMeta } from '../../utils/deskStatus';
 import UserAvatar from './UserAvatar';
 
 // User avatar cluster with initials, count badge, and Tool 3 Desk Status hover tooltips
@@ -23,14 +24,26 @@ export default function AvatarStack({
   const items = Array.isArray(avatars) ? avatars : [];
 
   const renderBadgeDot = (status) => {
-    if (!status) return null;
+    const meta = getDeskStatusMeta(status);
+    if (!meta) return null;
     return (
       <span
-        className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-1 ring-[var(--color-surface)]"
+        className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${meta.dotClass} ring-2 ring-[var(--color-surface)]`}
         aria-hidden="true"
       />
     );
   };
+
+  const renderHoverCard = (name, status) => (
+    <div className="pointer-events-none hidden group-hover:flex flex-col items-center absolute left-1/2 -translate-x-1/2 top-full mt-2 z-50 whitespace-nowrap rounded-xl bg-[#181920]/95 text-white px-2.5 py-1.5 shadow-xl border border-white/10">
+      <span className="text-[11px] font-bold leading-tight">{name}</span>
+      {status && (
+        <span className="text-[10px] font-medium text-amber-300 leading-tight mt-0.5">
+          {status}
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -53,6 +66,7 @@ export default function AvatarStack({
             textSize={textSize}
           />
           {renderBadgeDot(leadStatus)}
+          {renderHoverCard(`${leadAlt} (You)`, leadStatus)}
         </div>
       )}
 
@@ -74,6 +88,7 @@ export default function AvatarStack({
               textSize={textSize}
             />
             {renderBadgeDot(statusText)}
+            {renderHoverCard(displayName, statusText)}
           </div>
         );
       })}

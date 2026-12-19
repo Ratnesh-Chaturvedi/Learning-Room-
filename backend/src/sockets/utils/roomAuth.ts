@@ -108,12 +108,24 @@ export function getAuthorizedRoomContext(
     socket.data?.isHost || (meta?.creatorId && meta.creatorId === userId)
   );
 
+  const resolvedUserName =
+    (authUser?.name && authUser.name.trim() && authUser.name.trim().toLowerCase() !== "collaborator"
+      ? authUser.name.trim()
+      : "") ||
+    (peer.name && peer.name.trim() && peer.name.trim().toLowerCase() !== "collaborator"
+      ? peer.name.trim()
+      : "") ||
+    (typeof authUser?.email === "string" && authUser.email.includes("@")
+      ? authUser.email.split("@")[0]
+      : "") ||
+    "Member";
+
   return {
     canonicalId,
     targetRooms: allTargetRooms,
     peer,
     userId,
-    userName: authUser?.name || peer.name || "Collaborator",
+    userName: resolvedUserName,
     userAvatar: authUser?.avatar || peer.avatar,
     isHost,
   };

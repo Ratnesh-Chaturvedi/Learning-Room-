@@ -9,8 +9,142 @@ import StudyToolsPanel from '../components/room/StudyToolsPanel';
 import RoomPomodoro from '../components/room/RoomPomodoro';
 import GoalCelebrationToasts from '../components/room/GoalCelebrationToasts';
 import UserAvatar from '../components/common/UserAvatar';
-import { ChatBubbleIcon } from '../components/common/Icons';
+import { useRoomCountdown } from '../hooks/useRoomCountdown';
 import { RoomProvider, useRoom } from '../context/RoomContext';
+
+function LiveTimerOverlayPill({ roomTimer, serverOffsetMs = 0, onOpen }) {
+  const { remainingSec, formattedTime } = useRoomCountdown(roomTimer, serverOffsetMs);
+  const pillRef = React.useRef(null);
+  const dragStateRef = React.useRef(null);
+  const didDragRef = React.useRef(false);
+
+  const [pos, setPos] = React.useState(() => {
+    try {
+      const saved = sessionStorage.getItem('learningroom_timer_pos');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+  const [dragging, setDragging] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!dragging) return;
+
+    const handlePointerMove = (e) => {
+      const drag = dragStateRef.current;
+      const el = pillRef.current;
+      if (!drag || !el) return;
+
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        didDragRef.current = true;
+      }
+
+      const parentRect = el.offsetParent?.getBoundingClientRect();
+      const maxX = Math.max(8, (parentRect?.width || window.innerWidth) - el.offsetWidth - 8);
+      const maxY = Math.max(8, (parentRect?.height || window.innerHeight) - el.offsetHeight - 8);
+      const nextX = Math.min(Math.max(8, drag.originX + dx), maxX);
+      const nextY = Math.min(Math.max(8, drag.originY + dy), maxY);
+      setPos({ x: nextX, y: nextY });
+    };
+
+    const handlePointerUp = () => {
+      dragStateRef.current = null;
+      setDragging(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [dragging]);
+
+  React.useEffect(() => {
+    if (!pos || dragging) return;
+    try {
+      sessionStorage.setItem('learningroom_timer_pos', JSON.stringify(pos));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pos, dragging]);
+
+  const handlePointerDown = (e) => {
+    const el = pillRef.current;
+    if (!el) return;
+    const parentRect = el.offsetParent?.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    didDragRef.current = false;
+    dragStateRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pos ? pos.x : rect.left - (parentRect?.left || 0),
+      originY: pos ? pos.y : rect.top - (parentRect?.top || 0),
+    };
+    setDragging(true);
+  };
+
+  const fullDurationSec = (roomTimer?.durationMinutes || 25) * 60;
+  const isPaused =
+    !roomTimer?.isRunning &&
+    roomTimer?.endsAt === null &&
+    remainingSec > 0 &&
+    (remainingSec < fullDurationSec || Boolean(roomTimer?.startedBy));
+  if (!roomTimer?.isRunning && !isPaused) return null;
+
+  const isBreak = roomTimer.mode === 'break';
+  return (
+    <button
+      ref={pillRef}
+      type="button"
+      data-tools-toggle="true"
+      onPointerDown={handlePointerDown}
+      onClick={(e) => {
+        if (didDragRef.current) {
+          e.preventDefault();
+          didDragRef.current = false;
+          return;
+        }
+        onOpen?.();
+      }}
+      style={
+        pos
+          ? { left: `${pos.x}px`, top: `${pos.y}px` }
+          : undefined
+      }
+      className={`absolute z-30 flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-full text-white text-xs font-bold shadow-lg backdrop-blur-md touch-none select-none ${
+        pos ? '' : 'top-3 sm:top-4 left-1/2 -translate-x-1/2'
+      } ${dragging ? 'cursor-grabbing scale-[1.03]' : 'cursor-grab transition-colors'} ${
+        isPaused
+          ? 'bg-amber-600/95 hover:bg-amber-700'
+          : isBreak
+          ? 'bg-emerald-600/95 hover:bg-emerald-700'
+          : 'bg-[#543FE3]/95 hover:bg-[#4330C8]'
+      }`}
+      title="Drag to move anywhere • Click to open Pomodoro timer"
+    >
+      <span className="opacity-70 text-[11px] font-mono leading-none" aria-hidden="true">
+        ⠿
+      </span>
+      <span>{isPaused ? '⏸' : isBreak ? '☕' : '🔥'}</span>
+      <span className="font-mono tabular-nums tracking-tight">{formattedTime}</span>
+      <span className="text-[10px] uppercase tracking-wider opacity-85">
+        {isPaused ? 'Paused' : isBreak ? 'Break' : 'Focus'}
+      </span>
+    </button>
+  );
+}
 
 function RoomStatusCard({ glowClass = 'bg-[#543FE3]/10', maxWidth = 'max-w-md', children }) {
   return (
@@ -287,7 +421,6 @@ function RoomView() {
     socket,
     currentUser,
     isHost,
-    peers,
     remoteStreams,
     isJoinedRoom,
     isKicked,
@@ -298,17 +431,14 @@ function RoomView() {
     knockRequests,
     handleApproveKnock,
     handleDenyKnock,
-    isChatOpen,
-    setIsChatOpen,
-    chatMessages,
     floatingReactions,
     roomTimer,
+    timerServerOffsetMs,
+    handRaiseToasts = [],
     isToolsOpen,
     activeToolsTab,
     openToolsTab,
     pendingDoubtCount,
-    isVideoGalleryOpen,
-    setIsVideoGalleryOpen,
     roomTheme,
     isRoomNotFound,
     notFoundMessage,
@@ -681,6 +811,13 @@ function RoomView() {
             </RoomErrorBoundary>
           </div>
 
+          {/* Always-visible synchronized Pomodoro Timer Pill on room canvas */}
+          <LiveTimerOverlayPill
+            roomTimer={roomTimer}
+            serverOffsetMs={timerServerOffsetMs}
+            onOpen={() => openToolsTab?.('timer')}
+          />
+
           {/* Tool 2: Break-time Pending Doubts Callout Pill */}
           {roomTimer?.mode === 'break' &&
             roomTimer?.isRunning &&
@@ -690,7 +827,7 @@ function RoomView() {
                 type="button"
                 data-tools-toggle="true"
                 onClick={() => openToolsTab?.('doubts')}
-                className="absolute top-14 sm:top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-lg transition-all cursor-pointer animate-in fade-in"
+                className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-lg transition-all cursor-pointer animate-in fade-in"
               >
                 <span>☕ Break Time</span>
                 <span className="opacity-85">•</span>
@@ -699,41 +836,6 @@ function RoomView() {
                 </span>
               </button>
             )}
-
-          {/* Open chat button */}
-          {!isChatOpen && (
-            <button
-              type="button"
-              onClick={() => setIsChatOpen(true)}
-              className="hidden sm:flex absolute sm:top-4 sm:right-4 items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-lg hover:shadow-xl text-xs font-bold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] transition-all z-30 cursor-pointer animate-in fade-in"
-              title="Open Live Chat"
-            >
-              <ChatBubbleIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--color-brand)]" />
-              <span>Live Chat</span>
-              {chatMessages.length > 0 && (
-                <span className="w-4 h-4 rounded-full bg-[var(--color-brand)] text-white text-[10px] flex items-center justify-center font-bold">
-                  {chatMessages.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* Open video gallery button */}
-          {!isVideoGalleryOpen && (
-            <button
-              type="button"
-              onClick={() => setIsVideoGalleryOpen(true)}
-              className="hidden sm:flex absolute sm:top-4 sm:left-4 items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-lg hover:shadow-xl text-xs font-bold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] transition-all z-30 cursor-pointer animate-in fade-in"
-              title="Open Video Grid"
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="hidden xs:inline">Show Video Grid</span>
-              <span className="xs:hidden">Video</span>
-              <span className="w-4 h-4 rounded-full bg-emerald-600 text-white text-[10px] flex items-center justify-center font-bold">
-                {peers.length + 1}
-              </span>
-            </button>
-          )}
         </section>
       </main>
 
@@ -748,6 +850,24 @@ function RoomView() {
 
       {/* Tool 4: Goal Celebration Toasts */}
       <GoalCelebrationToasts />
+
+      {/* Hand Raise Notifications (visible over both Whiteboard & Google Meet stage, auto-dismisses after 5s) */}
+      {handRaiseToasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[100004] flex flex-col items-center gap-2 pointer-events-none"
+        >
+          {handRaiseToasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="px-4 py-2 rounded-full bg-amber-400 text-[#1F1F1F] text-xs font-extrabold shadow-2xl border border-amber-300 flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-200"
+            >
+              <span className="text-sm">✋</span>
+              <span>{toast.name} raised their hand</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Tool 4 & Chat Floating Reactions Overlay (pointer-events-none) */}
       {floatingReactions.length > 0 && (

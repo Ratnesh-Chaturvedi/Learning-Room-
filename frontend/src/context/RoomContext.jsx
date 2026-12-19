@@ -6,26 +6,71 @@ import React, {
   useMemo,
   useRef,
   useCallback,
-} from 'react';
-import { useNavigate } from 'react-router-dom';
-import { io } from 'socket.io-client';
-import { useAuth } from './AuthContext';
-import { useTheme } from './ThemeContext';
-import { useWebRtc } from '../hooks/useWebRtc';
-import { roomApi } from '../api/room.api';
+} from "react";
+import { useNavigate } from "react-router-dom";
+import { io } from "socket.io-client";
+import { useAuth } from "./AuthContext";
+import { useTheme } from "./ThemeContext";
+import { useWebRtc } from "../hooks/useWebRtc";
+import { roomApi } from "../api/room.api";
 
-import { copyRoomInviteLink } from '../utils/roomHelpers';
+import { copyRoomInviteLink } from "../utils/roomHelpers";
 
 const RoomContext = createContext(null);
+
+const HAND_RAISE_AUTO_LOWER_MS = 5000;
+
+function pickDisplayName(...candidates) {
+  for (const val of candidates) {
+    const trimmed = typeof val === "string" ? val.trim() : "";
+    if (trimmed && trimmed.toLowerCase() !== "collaborator") return trimmed;
+  }
+  return "Member";
+}
+
+function playHandRaiseChime() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    const ctx = new AudioContextClass();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    // Crisp pleasant "ting" bell harmonic
+    const tones = [
+      { freq: 1046.5, gain: 0.14, duration: 0.55 },
+      { freq: 2093, gain: 0.05, duration: 0.38 },
+    ];
+    tones.forEach((tone, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(tone.freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(tone.gain, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + tone.duration + 0.02);
+      if (idx === 0) {
+        osc.onended = () => ctx.close().catch(() => {});
+      }
+    });
+  } catch {
+    // Ignore autoplay errors gracefully
+  }
+}
 
 function formatChatMessage(msg, currentUserId) {
   return {
     id: msg.id,
-    sender: msg.sender?.name || msg.senderName || 'Collaborator',
+    sender: pickDisplayName(msg.sender?.name, msg.senderName),
     avatar: msg.sender?.avatar || msg.avatar,
     time: new Date(msg.timestamp || Date.now()).toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
+      hour: "2-digit",
+      minute: "2-digit",
     }),
     text: msg.text,
     isMe: (msg.sender?.id || msg.userId) === currentUserId,
@@ -33,42 +78,49 @@ function formatChatMessage(msg, currentUserId) {
 }
 
 function resolveToggleValue(prev, explicitValue) {
-  if (typeof explicitValue === 'boolean') return explicitValue;
-  if (typeof explicitValue === 'function') return explicitValue(prev);
+  if (typeof explicitValue === "boolean") return explicitValue;
+  if (typeof explicitValue === "function") return explicitValue(prev);
   return !prev;
 }
 
 function getSocketUrl() {
   const envUrl = (
     import.meta.env.VITE_SOCKET_URL ||
-    import.meta.env.VITE_API_URL?.replace(/\/api\/v1\/?$/, '') ||
-    ''
-  ).replace(/\/+$/, '');
+    import.meta.env.VITE_API_URL?.replace(/\/api\/v1\/?$/, "") ||
+    ""
+  ).replace(/\/+$/, "");
 
   const isLocalHost =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname.startsWith('192.168.'));
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname.startsWith("192.168."));
 
   if (isLocalHost) {
-    return envUrl && !envUrl.includes('onrender.com')
+    return envUrl && !envUrl.includes("onrender.com")
       ? envUrl
       : `http://${window.location.hostname}:5000`;
   }
-  return envUrl && !envUrl.includes('localhost')
+  return envUrl && !envUrl.includes("localhost")
     ? envUrl
-    : 'https://learning-room-backend.onrender.com';
+    : "https://learning-room-backend.onrender.com";
 }
 
 // Room state provider for WebRTC media, sockets, and moderation
-export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) {
+export function RoomProvider({
+  roomId: rawRoomId,
+  inviteToken = "",
+  children,
+}) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { theme: globalTheme } = useTheme();
 
   // Normalize room code to uppercase for guaranteed matching across participants
-  const roomId = useMemo(() => (rawRoomId || '').trim().toUpperCase(), [rawRoomId]);
+  const roomId = useMemo(
+    () => (rawRoomId || "").trim().toUpperCase(),
+    [rawRoomId],
+  );
 
   // Socket instance created once per provider mount; connected inside useEffect so React StrictMode remounts reconnect cleanly
   const socket = useMemo(() => {
@@ -76,43 +128,46 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       autoConnect: false,
       auth: (cb) => {
         const token =
-          typeof localStorage !== 'undefined' ? localStorage.getItem('learningroom_token') || '' : '';
+          typeof localStorage !== "undefined"
+            ? localStorage.getItem("learningroom_token") || ""
+            : "";
         cb({ token });
       },
-      transports: ['polling', 'websocket'],
+      transports: ["polling", "websocket"],
       reconnectionAttempts: 20,
       reconnectionDelay: 1000,
       timeout: 15000,
     });
   }, []);
 
-  const [isSocketConnected, setIsSocketConnected] = useState(() => socket?.connected || false);
+  const [isSocketConnected, setIsSocketConnected] = useState(
+    () => socket?.connected || false,
+  );
   useEffect(() => {
     if (!socket) return;
     const onConnect = () => setIsSocketConnected(true);
     const onDisconnect = () => setIsSocketConnected(false);
     const onConnectError = (err) => {
-      console.warn('[Room Socket] Connection error:', err.message);
+      console.warn("[Room Socket] Connection error:", err.message);
       setIsSocketConnected(false);
     };
 
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('connect_error', onConnectError);
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    socket.on("connect_error", onConnectError);
 
     return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('connect_error', onConnectError);
+      socket.off("connect", onConnect);
+      socket.off("disconnect", onDisconnect);
+      socket.off("connect_error", onConnectError);
     };
   }, [socket]);
 
   // Room metadata state
-  const [roomTitle, setRoomTitle] = useState('Learning Room');
+  const [roomTitle, setRoomTitle] = useState("Learning Room");
   const [roomDetails, setRoomDetails] = useState(null);
   const [roomMeta, setRoomMeta] = useState(null);
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [isChatOpen, setIsChatOpen] = useState(true);
+  const [isChatOpen, setIsChatOpen] = useState(false);
   const [isMembersOpen, setIsMembersOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -121,16 +176,16 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   // Kicked by Host State
   const [isKicked, setIsKicked] = useState(false);
-  const [kickedReason, setKickedReason] = useState('');
+  const [kickedReason, setKickedReason] = useState("");
 
   // Non-existent Room State (e.g. user entered random LR-1002 that doesn't exist)
   const [isRoomNotFound, setIsRoomNotFound] = useState(false);
-  const [notFoundMessage, setNotFoundMessage] = useState('');
+  const [notFoundMessage, setNotFoundMessage] = useState("");
 
   // Private Waiting Room & Knock states
   const [isWaiting, setIsWaiting] = useState(false);
   const [waitingMessage, setWaitingMessage] = useState(
-    'Waiting for the host to let you in...'
+    "Waiting for the host to let you in...",
   );
   const [knockRequests, setKnockRequests] = useState([]);
 
@@ -148,7 +203,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   // Live Room Shared Pomodoro Timer State
   const [roomTimer, setRoomTimer] = useState({
-    mode: 'focus',
+    mode: "focus",
     durationMinutes: 25,
     endsAt: null,
     remainingSeconds: 25 * 60,
@@ -160,9 +215,9 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   // Unified Study Tools Panel State ('timer' | 'doubts' | 'status' | 'goals')
   const [isToolsOpen, setIsToolsOpen] = useState(false);
-  const [activeToolsTab, setActiveToolsTab] = useState('timer');
+  const [activeToolsTab, setActiveToolsTab] = useState("timer");
 
-  const openToolsTab = useCallback((tab = 'timer') => {
+  const openToolsTab = useCallback((tab = "timer") => {
     setActiveToolsTab(tab);
     setIsToolsOpen(true);
   }, []);
@@ -173,15 +228,20 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   // Tool 3: Desk Status & Activity Badge State
   const [deskStatus, setDeskStatus] = useState(() => {
     try {
-      return sessionStorage.getItem('learningroom_desk_status') || '';
+      return sessionStorage.getItem("learningroom_desk_status") || "";
     } catch (_e) {
-      return '';
+      return "";
     }
   });
   const deskStatusRef = useRef(deskStatus);
   useEffect(() => {
     deskStatusRef.current = deskStatus;
   }, [deskStatus]);
+
+  // Hand Raise toasts & auto-lower timers (5 seconds)
+  const [handRaiseToasts, setHandRaiseToasts] = useState([]);
+  const localHandTimerRef = useRef(null);
+  const remoteHandTimersRef = useRef(new Map());
 
   // Tool 4: Goal Celebrations & Live High-Five Toasts
   const [goalToasts, setGoalToasts] = useState([]);
@@ -218,16 +278,16 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   const [roomTheme, setRoomTheme] = useState(() => {
     try {
       const saved = localStorage.getItem(`room_theme_${roomId}`);
-      if (saved === 'dark' || saved === 'light') return saved;
+      if (saved === "dark" || saved === "light") return saved;
     } catch (_e) {
       // Ignore localStorage read errors
     }
-    return globalTheme || 'light';
+    return globalTheme || "light";
   });
 
   const handleToggleRoomTheme = useCallback(() => {
     setRoomTheme((prev) => {
-      const next = prev === 'light' ? 'dark' : 'light';
+      const next = prev === "light" ? "dark" : "light";
       try {
         localStorage.setItem(`room_theme_${roomId}`, next);
       } catch (_e) {
@@ -238,13 +298,16 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   }, [roomId]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', roomTheme);
-    document.documentElement.classList.toggle('dark', roomTheme === 'dark');
+    document.documentElement.setAttribute("data-theme", roomTheme);
+    document.documentElement.classList.toggle("dark", roomTheme === "dark");
     return () => {
       const fallbackTheme =
-        localStorage.getItem('learningroom_theme') || globalTheme || 'light';
-      document.documentElement.setAttribute('data-theme', fallbackTheme);
-      document.documentElement.classList.toggle('dark', fallbackTheme === 'dark');
+        localStorage.getItem("learningroom_theme") || globalTheme || "light";
+      document.documentElement.setAttribute("data-theme", fallbackTheme);
+      document.documentElement.classList.toggle(
+        "dark",
+        fallbackTheme === "dark",
+      );
     };
   }, [roomTheme, globalTheme]);
 
@@ -257,12 +320,12 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         const room = res.data?.room || res.data?.data || res.data;
         if (isMounted && room && (room.id || room.roomCode)) {
           setIsRoomNotFound(false);
-          if (room.status === 'ENDED') {
+          if (room.status === "ENDED") {
             setRoomDetails(room);
-            setRoomTitle(room.title || 'Learning Room');
+            setRoomTitle(room.title || "Learning Room");
             setIsRoomTerminated(true);
             setTerminationInfo({
-              reason: 'This room session has already been ended by the host.',
+              reason: "This room session has already been ended by the host.",
               endedAt: room.endedAt || new Date().toISOString(),
               joinedUsers: Array.isArray(room.participants)
                 ? room.participants.map((p) => ({
@@ -277,10 +340,13 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
           }
 
           // Check if scheduled end time has already elapsed
-          if (room.scheduledEndTime && new Date(room.scheduledEndTime).getTime() <= Date.now()) {
+          if (
+            room.scheduledEndTime &&
+            new Date(room.scheduledEndTime).getTime() <= Date.now()
+          ) {
             setIsRoomTerminated(true);
             setTerminationInfo({
-              reason: 'This scheduled meeting duration has ended.',
+              reason: "This scheduled meeting duration has ended.",
               endedAt: room.scheduledEndTime,
             });
             return;
@@ -288,33 +354,33 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
           // Check if meeting has a planned start time in the future
           const isFutureScheduled =
-            room.status === 'SCHEDULED' &&
+            room.status === "SCHEDULED" &&
             room.scheduledAt &&
             new Date(room.scheduledAt).getTime() > Date.now();
 
           if (isFutureScheduled) {
             setIsRoomScheduled(true);
             setScheduledInfo({
-              title: room.title || 'Scheduled Meeting',
+              title: room.title || "Scheduled Meeting",
               scheduledAt: room.scheduledAt,
               scheduledEndTime: room.scheduledEndTime,
-              creatorName: room.creator?.name || 'The Host',
+              creatorName: room.creator?.name || "The Host",
             });
           } else {
             setIsRoomScheduled(false);
           }
 
           setRoomDetails(room);
-          setRoomTitle(room.title || 'Learning Room');
+          setRoomTitle(room.title || "Learning Room");
         }
       } catch (err) {
-        const msg = err?.message || '';
-        console.warn('[Room Details] Error fetching room details:', msg);
+        const msg = err?.message || "";
+        console.warn("[Room Details] Error fetching room details:", msg);
         if (
-          msg.includes('404') ||
-          msg.includes('does not exist') ||
-          msg.includes('not exist') ||
-          msg.includes('not found')
+          msg.includes("404") ||
+          msg.includes("does not exist") ||
+          msg.includes("not exist") ||
+          msg.includes("not found")
         ) {
           if (isMounted) {
             setIsRoomNotFound(true);
@@ -331,21 +397,21 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   const currentUser = useMemo(
     () => ({
-      id: user?.id || '',
-      name: user?.name || 'Collaborator',
+      id: user?.id || "",
+      name: pickDisplayName(user?.name, user?.email?.split("@")[0]),
       avatar: user?.avatar,
-      color: '#635bdb',
+      color: "#635bdb",
     }),
-    [user?.id, user?.name, user?.avatar]
+    [user?.id, user?.name, user?.email, user?.avatar],
   );
 
   // Determine whether current user is the host / creator
   const isHost = Boolean(
     currentUser?.id &&
-    (
-      (roomDetails && (roomDetails.creatorId === currentUser.id || roomDetails.creator?.id === currentUser.id)) ||
-      (roomMeta && roomMeta.creatorId === currentUser.id)
-    )
+    ((roomDetails &&
+      (roomDetails.creatorId === currentUser.id ||
+        roomDetails.creator?.id === currentUser.id)) ||
+      (roomMeta && roomMeta.creatorId === currentUser.id)),
   );
 
   // WebRTC Mesh Hook for live camera, microphone streams & screen sharing
@@ -362,7 +428,13 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     peers,
     isMuted,
     isVideoOn,
-    isEnabled: isJoinedRoom && !isRoomScheduled && !isRoomTerminated && !isRoomNotFound && !isKicked && Boolean(currentUser?.id),
+    isEnabled:
+      isJoinedRoom &&
+      !isRoomScheduled &&
+      !isRoomTerminated &&
+      !isRoomNotFound &&
+      !isKicked &&
+      Boolean(currentUser?.id),
   });
 
   const isKickedRef = useRef(false);
@@ -391,13 +463,13 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         }
       }
     },
-    [socket]
+    [socket],
   );
 
   const emitWebRtcJoinRoom = useCallback(() => {
     const cu = currentUserRef.current;
     if (!socket || !cu?.id) return;
-    socket.emit('webrtc:join-room', {
+    socket.emit("webrtc:join-room", {
       roomId,
       inviteToken,
       user: {
@@ -419,14 +491,17 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     const endTime = new Date(roomDetails.scheduledEndTime).getTime();
     const remainingMs = endTime - Date.now();
 
-    const timer = setTimeout(() => {
-      setIsRoomTerminated(true);
-      setTerminationInfo({
-        reason: 'This scheduled meeting duration has ended.',
-        endedAt: roomDetails.scheduledEndTime,
-      });
-      stopMediaAndSocket(true);
-    }, Math.max(0, remainingMs));
+    const timer = setTimeout(
+      () => {
+        setIsRoomTerminated(true);
+        setTerminationInfo({
+          reason: "This scheduled meeting duration has ended.",
+          endedAt: roomDetails.scheduledEndTime,
+        });
+        stopMediaAndSocket(true);
+      },
+      Math.max(0, remainingMs),
+    );
 
     return () => clearTimeout(timer);
   }, [roomDetails?.scheduledEndTime, stopMediaAndSocket]);
@@ -439,7 +514,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
     const triggerActivation = () => {
       setIsRoomScheduled(false);
-      setRoomDetails((prev) => (prev ? { ...prev, status: 'ACTIVE' } : prev));
+      setRoomDetails((prev) => (prev ? { ...prev, status: "ACTIVE" } : prev));
       if (socket?.connected) {
         emitWebRtcJoinRoom();
       }
@@ -460,15 +535,14 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       const targetId = roomDetails?.id || roomDetails?.roomCode || roomId;
       await roomApi.startRoom(targetId);
       setIsRoomScheduled(false);
-      setRoomDetails((prev) => (prev ? { ...prev, status: 'ACTIVE' } : prev));
+      setRoomDetails((prev) => (prev ? { ...prev, status: "ACTIVE" } : prev));
       if (socket?.connected) {
         emitWebRtcJoinRoom();
       }
     } catch (err) {
-      console.warn('Failed to start scheduled room early:', err);
+      console.warn("Failed to start scheduled room early:", err);
     }
   }, [roomDetails, roomId, socket, emitWebRtcJoinRoom]);
-
 
   // Floating reactions trigger
   const triggerReaction = useCallback(
@@ -481,10 +555,10 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       }, 2400);
 
       if (broadcast && socket) {
-        socket.emit('chat:reaction', { roomId, emoji });
+        socket.emit("chat:reaction", { roomId, emoji });
       }
     },
-    [roomId, socket]
+    [roomId, socket],
   );
 
   // Socket.io initialization & WebRTC Signaling
@@ -508,13 +582,17 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     }
 
     const updatePeerBySocketId = (socketId, patch) => {
-      setPeers((prev) => prev.map((p) => (p.socketId === socketId ? { ...p, ...patch } : p)));
+      setPeers((prev) =>
+        prev.map((p) => (p.socketId === socketId ? { ...p, ...patch } : p)),
+      );
     };
 
     const handleRoomNotFound = (data) => {
       setIsJoinedRoom(false);
       setIsRoomNotFound(true);
-      setNotFoundMessage(data?.message || `The room '${roomId}' does not exist.`);
+      setNotFoundMessage(
+        data?.message || `The room '${roomId}' does not exist.`,
+      );
     };
 
     const handleRoomMeta = (meta) => {
@@ -523,14 +601,18 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
     const handleKickSuccess = (data) => {
       if (data?.targetSocketId) {
-        setPeers((prev) => prev.filter((p) => p.socketId !== data.targetSocketId));
+        setPeers((prev) =>
+          prev.filter((p) => p.socketId !== data.targetSocketId),
+        );
       }
     };
 
     const handleWaiting = (data) => {
       setIsJoinedRoom(false);
       setIsWaiting(true);
-      setWaitingMessage(data.message || 'Waiting for the host to let you in...');
+      setWaitingMessage(
+        data.message || "Waiting for the host to let you in...",
+      );
     };
 
     const syncJoinedRoomPeers = (rawPeers) => {
@@ -539,14 +621,20 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       setIsJoinedRoom(true);
       const myId = currentUserRef.current?.id;
       const filtered = (rawPeers || []).filter(
-        (p) => p.socketId !== socket.id && (!myId || p.userId !== myId)
+        (p) => p.socketId !== socket.id && (!myId || p.userId !== myId),
       );
       setPeers(filtered);
       if (filtered.some((p) => p.isScreenSharing)) {
         setIsVideoGalleryOpen(true);
       }
-      socket.emit('timer:get-state', { roomId });
-      socket.emit('doubt:get-history', { roomId });
+      socket.emit("timer:get-state", { roomId });
+      socket.emit("doubt:get-history", { roomId });
+      if (deskStatusRef.current) {
+        socket.emit("user:status_update", {
+          roomId,
+          status: deskStatusRef.current,
+        });
+      }
     };
 
     const handleKnockApproved = (data) => syncJoinedRoomPeers(data?.peers);
@@ -554,16 +642,20 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     const handleKnockDenied = (data) => {
       setIsJoinedRoom(false);
       setTerminationInfo({
-        reason: data.message || 'The host has denied your request to join this meeting.',
+        reason:
+          data.message ||
+          "The host has denied your request to join this meeting.",
         endedAt: new Date().toISOString(),
       });
       setIsRoomTerminated(true);
-      setTimeout(() => navigate('/dashboard'), 2500);
+      setTimeout(() => navigate("/dashboard"), 2500);
     };
 
     const handleKnockRequest = (knockPeer) => {
       setKnockRequests((prev) =>
-        prev.some((p) => p.socketId === knockPeer.socketId) ? prev : [...prev, knockPeer]
+        prev.some((p) => p.socketId === knockPeer.socketId)
+          ? prev
+          : [...prev, knockPeer],
       );
     };
 
@@ -574,14 +666,18 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       const myId = currentUserRef.current?.id;
       if (myId && newPeer.userId === myId) return;
       setPeers((prev) =>
-        prev.some((p) => p.socketId === newPeer.socketId || (myId && p.userId === newPeer.userId))
+        prev.some(
+          (p) =>
+            p.socketId === newPeer.socketId ||
+            (myId && p.userId === newPeer.userId),
+        )
           ? prev
-          : [...prev, newPeer]
+          : [...prev, newPeer],
       );
     };
 
     const handlePeerLeft = (data) => {
-      if (data?.socketId === 'all') {
+      if (data?.socketId === "all") {
         setPeers([]);
       } else {
         setPeers((prev) => prev.filter((p) => p.socketId !== data.socketId));
@@ -601,18 +697,74 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         // Ignore track update failure
       }
       if (data?.reason) {
-        console.log('[Media] Remotely muted by host:', data.reason);
+        console.log("[Media] Remotely muted by host:", data.reason);
       }
     };
 
     const handleVideoStatus = ({ socketId, isVideoOff }) =>
       updatePeerBySocketId(socketId, { isVideoOff });
 
-    const handleHandRaise = ({ socketId, isHandRaised }) =>
-      updatePeerBySocketId(socketId, { isHandRaised });
+    const remoteHandTimers = remoteHandTimersRef.current;
 
-    const handleScreenShareStatus = ({ socketId, isScreenSharing }) => {
-      updatePeerBySocketId(socketId, { isScreenSharing });
+    const handleHandRaise = ({ socketId, userId, isHandRaised: raised }) => {
+      const targetPeer = peersRef.current.find(
+        (p) => p.socketId === socketId || (userId && p.userId === userId),
+      );
+      const isSelf = socketId === socket.id;
+
+      if (isSelf) {
+        setIsHandRaised(Boolean(raised));
+        return;
+      }
+
+      updatePeerBySocketId(socketId, { isHandRaised: Boolean(raised) });
+
+      const existingTimer = remoteHandTimers.get(socketId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        remoteHandTimers.delete(socketId);
+      }
+
+      if (raised) {
+        playHandRaiseChime();
+        const toastId = `hand-${socketId}-${Date.now()}`;
+        const raiserName = pickDisplayName(targetPeer?.name);
+        setHandRaiseToasts((prev) => [
+          ...prev.filter((t) => t.socketId !== socketId).slice(-2),
+          { id: toastId, socketId, name: raiserName },
+        ]);
+
+        // Auto-lower remote badge and dismiss toast after 5 seconds
+        const timerId = setTimeout(() => {
+          setPeers((prev) =>
+            prev.map((p) =>
+              p.socketId === socketId ? { ...p, isHandRaised: false } : p,
+            ),
+          );
+          setHandRaiseToasts((prev) => prev.filter((t) => t.id !== toastId));
+          remoteHandTimers.delete(socketId);
+        }, HAND_RAISE_AUTO_LOWER_MS);
+        remoteHandTimers.set(socketId, timerId);
+      } else {
+        setHandRaiseToasts((prev) =>
+          prev.filter((t) => t.socketId !== socketId),
+        );
+      }
+    };
+
+    const handleScreenShareStatus = ({
+      socketId,
+      isScreenSharing,
+      streamId,
+      trackId,
+      screenMid,
+    }) => {
+      updatePeerBySocketId(socketId, {
+        isScreenSharing: Boolean(isScreenSharing),
+        screenStreamId: isScreenSharing ? streamId || null : null,
+        screenTrackId: isScreenSharing ? trackId || null : null,
+        screenMid: isScreenSharing ? screenMid || null : null,
+      });
       if (isScreenSharing) {
         setIsVideoGalleryOpen(true);
       }
@@ -620,14 +772,18 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
     const handleKicked = (data) => {
       const myId = currentUserRef.current?.id;
-      const isMySocket = !data?.targetSocketId || data.targetSocketId === socket?.id;
-      const isMyUserId = data?.targetUserId && myId && data.targetUserId === myId;
+      const isMySocket =
+        !data?.targetSocketId || data.targetSocketId === socket?.id;
+      const isMyUserId =
+        data?.targetUserId && myId && data.targetUserId === myId;
       if (!isMySocket && !isMyUserId) return;
 
       isKickedRef.current = true;
       setIsJoinedRoom(false);
       setIsKicked(true);
-      setKickedReason(data?.reason || 'You were removed from this meeting by the host.');
+      setKickedReason(
+        data?.reason || "You were removed from this meeting by the host.",
+      );
       setPeers([]);
       stopMediaAndSocket(true);
     };
@@ -648,11 +804,12 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     };
 
     const handleRoomTerminated = (data) => {
-      console.log('[Room] Meeting terminated by host:', data);
+      console.log("[Room] Meeting terminated by host:", data);
+      roomApi.invalidateRoomLists();
       setIsJoinedRoom(false);
       setIsRoomTerminated(true);
       setTerminationInfo((prev) => ({
-        reason: data?.reason || 'The host has ended this meeting.',
+        reason: data?.reason || "The host has ended this meeting.",
         endedAt: data?.endedAt || new Date().toISOString(),
         joinedUsers:
           Array.isArray(data?.joinedUsers) && data.joinedUsers.length > 0
@@ -670,40 +827,40 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         title: data?.title || roomTitleRef.current,
         scheduledAt: data?.scheduledAt,
         scheduledEndTime: data?.scheduledEndTime,
-        creatorName: 'The Host',
+        creatorName: "The Host",
       });
     };
 
     const handleRoomUpdated = (data) => {
-      if (data?.status === 'ACTIVE') {
+      if (data?.status === "ACTIVE") {
         setIsRoomScheduled(false);
-        setRoomDetails((prev) => (prev ? { ...prev, status: 'ACTIVE' } : prev));
+        setRoomDetails((prev) => (prev ? { ...prev, status: "ACTIVE" } : prev));
         emitWebRtcJoinRoom();
       }
     };
 
     // Room error
     const handleRoomError = (data) => {
-      if (data?.code === 'AUTH_REQUIRED') {
-        navigate('/login', {
+      if (data?.code === "AUTH_REQUIRED") {
+        navigate("/login", {
           state: { from: { pathname: window.location.pathname } },
           replace: true,
         });
         return;
       }
-      alert(data?.message || 'Room error or session expired.');
-      navigate('/dashboard');
+      alert(data?.message || "Room error or session expired.");
+      navigate("/dashboard");
     };
 
     // Shared Pomodoro timer synchronization (with server clock-offset tracking)
     const handleTimerSync = (timerState) => {
-      if (timerState && typeof timerState === 'object') {
+      if (timerState && typeof timerState === "object") {
         const serverNow =
-          typeof timerState.serverNow === 'number'
+          typeof timerState.serverNow === "number"
             ? timerState.serverNow
             : timerState.lastUpdatedAt
-            ? Date.parse(timerState.lastUpdatedAt)
-            : NaN;
+              ? Date.parse(timerState.lastUpdatedAt)
+              : NaN;
         if (Number.isFinite(serverNow)) {
           setTimerServerOffsetMs(serverNow - Date.now());
         }
@@ -722,14 +879,14 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     const handleDoubtAdded = (doubt) => {
       if (!doubt?.id) return;
       setDoubts((prev) =>
-        prev.some((item) => item.id === doubt.id) ? prev : [doubt, ...prev]
+        prev.some((item) => item.id === doubt.id) ? prev : [doubt, ...prev],
       );
     };
 
     const handleDoubtResolved = (updated) => {
       if (!updated?.id) return;
       setDoubts((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
+        prev.map((item) => (item.id === updated.id ? updated : item)),
       );
     };
 
@@ -741,17 +898,18 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     // Tool 3: Peer Desk Status synchronization
     const handlePeerDeskStatus = (data) => {
       const rawStatus = data?.status ?? data?.deskStatus;
-      const nextStatus = typeof rawStatus === 'string' ? rawStatus : '';
+      const nextStatus = typeof rawStatus === "string" ? rawStatus : "";
       if (data?.socketId === socket.id) {
         setDeskStatus(nextStatus);
         return;
       }
       setPeers((prev) =>
         prev.map((p) =>
-          p.socketId === data?.socketId || (data?.userId && p.userId === data.userId)
+          p.socketId === data?.socketId ||
+          (data?.userId && p.userId === data.userId)
             ? { ...p, deskStatus: nextStatus }
-            : p
-        )
+            : p,
+        ),
       );
     };
 
@@ -776,46 +934,46 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         prev.map((t) =>
           t.id === data.celebrationId
             ? { ...t, highFiveCount: (t.highFiveCount || 0) + 1 }
-            : t
-        )
+            : t,
+        ),
       );
-      triggerReaction(data.emoji || '🙌', false);
+      triggerReaction(data.emoji || "🙌", false);
     };
 
     const socketBindings = [
-      ['connect', emitJoinRoom],
-      ['timer:sync', handleTimerSync],
-      ['doubt:history', handleDoubtHistory],
-      ['doubt:added', handleDoubtAdded],
-      ['doubt:resolved', handleDoubtResolved],
-      ['doubt:deleted', handleDoubtDeleted],
-      ['user:status_update', handlePeerDeskStatus],
-      ['goal:celebration', handleGoalCelebration],
-      ['goal:high_five', handleGoalHighFive],
-      ['room:not-found', handleRoomNotFound],
-      ['room:meta', handleRoomMeta],
-      ['room:kick-success', handleKickSuccess],
-      ['room:waiting', handleWaiting],
-      ['room:knock-approved', handleKnockApproved],
-      ['room:knock-denied', handleKnockDenied],
-      ['room:knock-request', handleKnockRequest],
-      ['room:scheduled', handleRoomScheduled],
-      ['room:updated', handleRoomUpdated],
-      ['webrtc:room-peers', handleRoomPeers],
-      ['webrtc:peer-joined', handlePeerJoined],
-      ['webrtc:peer-left', handlePeerLeft],
-      ['media:audio-status-changed', handleAudioStatus],
-      ['media:force-mute', handleForceMute],
-      ['media:video-status-changed', handleVideoStatus],
-      ['media:hand-raise-changed', handleHandRaise],
-      ['media:screenshare-status-changed', handleScreenShareStatus],
-      ['chat:history', handleChatHistory],
-      ['chat:new-message', handleNewMessage],
-      ['chat:emoji-reaction', handleEmojiReaction],
-      ['chat:reaction', handleEmojiReaction],
-      ['room:terminated', handleRoomTerminated],
-      ['room:kicked', handleKicked],
-      ['room:error', handleRoomError],
+      ["connect", emitJoinRoom],
+      ["timer:sync", handleTimerSync],
+      ["doubt:history", handleDoubtHistory],
+      ["doubt:added", handleDoubtAdded],
+      ["doubt:resolved", handleDoubtResolved],
+      ["doubt:deleted", handleDoubtDeleted],
+      ["user:status_update", handlePeerDeskStatus],
+      ["goal:celebration", handleGoalCelebration],
+      ["goal:high_five", handleGoalHighFive],
+      ["room:not-found", handleRoomNotFound],
+      ["room:meta", handleRoomMeta],
+      ["room:kick-success", handleKickSuccess],
+      ["room:waiting", handleWaiting],
+      ["room:knock-approved", handleKnockApproved],
+      ["room:knock-denied", handleKnockDenied],
+      ["room:knock-request", handleKnockRequest],
+      ["room:scheduled", handleRoomScheduled],
+      ["room:updated", handleRoomUpdated],
+      ["webrtc:room-peers", handleRoomPeers],
+      ["webrtc:peer-joined", handlePeerJoined],
+      ["webrtc:peer-left", handlePeerLeft],
+      ["media:audio-status-changed", handleAudioStatus],
+      ["media:force-mute", handleForceMute],
+      ["media:video-status-changed", handleVideoStatus],
+      ["media:hand-raise-changed", handleHandRaise],
+      ["media:screenshare-status-changed", handleScreenShareStatus],
+      ["chat:history", handleChatHistory],
+      ["chat:new-message", handleNewMessage],
+      ["chat:emoji-reaction", handleEmojiReaction],
+      ["chat:reaction", handleEmojiReaction],
+      ["room:terminated", handleRoomTerminated],
+      ["room:kicked", handleKicked],
+      ["room:error", handleRoomError],
     ];
 
     socketBindings.forEach(([event, handler]) => socket.on(event, handler));
@@ -824,8 +982,22 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       socketBindings.forEach(([event, handler]) => socket.off(event, handler));
       toastTimers.forEach((timerId) => clearTimeout(timerId));
       toastTimers.clear();
+      remoteHandTimers.forEach((timerId) => clearTimeout(timerId));
+      remoteHandTimers.clear();
+      if (localHandTimerRef.current) {
+        clearTimeout(localHandTimerRef.current);
+        localHandTimerRef.current = null;
+      }
     };
-  }, [socket, roomId, currentUser?.id, navigate, triggerReaction, emitWebRtcJoinRoom, stopMediaAndSocket]);
+  }, [
+    socket,
+    roomId,
+    currentUser?.id,
+    navigate,
+    triggerReaction,
+    emitWebRtcJoinRoom,
+    stopMediaAndSocket,
+  ]);
 
   // Connect socket after listeners are attached and disconnect on unmount (StrictMode-safe)
   useEffect(() => {
@@ -842,19 +1014,22 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   const handleKnockDecision = useCallback(
     (eventName, targetSocketId) => {
       socket?.emit(eventName, { roomId, targetSocketId });
-      setKnockRequests((prev) => prev.filter((p) => p.socketId !== targetSocketId));
+      setKnockRequests((prev) =>
+        prev.filter((p) => p.socketId !== targetSocketId),
+      );
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleApproveKnock = useCallback(
-    (targetSocketId) => handleKnockDecision('room:approve-knock', targetSocketId),
-    [handleKnockDecision]
+    (targetSocketId) =>
+      handleKnockDecision("room:approve-knock", targetSocketId),
+    [handleKnockDecision],
   );
 
   const handleDenyKnock = useCallback(
-    (targetSocketId) => handleKnockDecision('room:deny-knock', targetSocketId),
-    [handleKnockDecision]
+    (targetSocketId) => handleKnockDecision("room:deny-knock", targetSocketId),
+    [handleKnockDecision],
   );
 
   // Media Toggles
@@ -862,42 +1037,54 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     (explicitValue) => {
       setIsMuted((prev) => {
         const nextMuted = resolveToggleValue(prev, explicitValue);
-        socket?.emit('media:toggle-audio', { roomId, isMuted: nextMuted });
+        socket?.emit("media:toggle-audio", { roomId, isMuted: nextMuted });
         return nextMuted;
       });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleToggleVideo = useCallback(
     (explicitValue) => {
       setIsVideoOn((prev) => {
         const nextVideo = resolveToggleValue(prev, explicitValue);
-        socket?.emit('media:toggle-video', { roomId, isVideoOff: !nextVideo });
+        socket?.emit("media:toggle-video", { roomId, isVideoOff: !nextVideo });
         return nextVideo;
       });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleToggleHand = useCallback(
     (explicitValue) => {
       setIsHandRaised((prev) => {
         const nextHand = resolveToggleValue(prev, explicitValue);
-        socket?.emit('media:raise-hand', { roomId, isHandRaised: nextHand });
+        if (localHandTimerRef.current) {
+          clearTimeout(localHandTimerRef.current);
+          localHandTimerRef.current = null;
+        }
+        socket?.emit("media:raise-hand", { roomId, isHandRaised: nextHand });
+        if (nextHand) {
+          playHandRaiseChime();
+          localHandTimerRef.current = setTimeout(() => {
+            setIsHandRaised(false);
+            socket?.emit("media:raise-hand", { roomId, isHandRaised: false });
+            localHandTimerRef.current = null;
+          }, HAND_RAISE_AUTO_LOWER_MS);
+        }
         return nextHand;
       });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   // Chat message sending
   const handleSendChatMessage = useCallback(
     (text) => {
       if (!text?.trim() || !socket) return;
-      socket.emit('chat:send-message', { roomId, text: text.trim() });
+      socket.emit("chat:send-message", { roomId, text: text.trim() });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleCopyInvite = useCallback(() => {
@@ -908,19 +1095,21 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   const handleLeaveRoom = useCallback(() => {
     try {
-      socket?.emit('webrtc:leave-room');
+      socket?.emit("webrtc:leave-room");
     } catch {
       // Ignore leave socket emit failure
     }
-    navigate('/dashboard');
+    navigate("/dashboard");
   }, [socket, navigate]);
 
   // Host kicks a participant from the room (reads peersRef so callback stays stable)
   const handleKickPeer = useCallback(
-    (targetSocketId, peerName = 'Participant') => {
+    (targetSocketId, peerName = "Participant") => {
       if (!isHost) return;
-      const targetPeer = peersRef.current.find((p) => p.socketId === targetSocketId);
-      socket?.emit('room:kick-peer', {
+      const targetPeer = peersRef.current.find(
+        (p) => p.socketId === targetSocketId,
+      );
+      socket?.emit("room:kick-peer", {
         roomId,
         targetSocketId,
         targetUserId: targetPeer?.userId,
@@ -928,25 +1117,27 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       });
       setPeers((prev) => prev.filter((p) => p.socketId !== targetSocketId));
     },
-    [isHost, socket, roomId]
+    [isHost, socket, roomId],
   );
 
   // Host remotely mutes a participant
   const handleMutePeer = useCallback(
     (targetSocketId) => {
       if (!isHost) return;
-      socket?.emit('room:mute-peer', { roomId, targetSocketId });
+      socket?.emit("room:mute-peer", { roomId, targetSocketId });
       setPeers((prev) =>
-        prev.map((p) => (p.socketId === targetSocketId ? { ...p, isAudioMuted: true } : p))
+        prev.map((p) =>
+          p.socketId === targetSocketId ? { ...p, isAudioMuted: true } : p,
+        ),
       );
     },
-    [isHost, socket, roomId]
+    [isHost, socket, roomId],
   );
 
   // Host remotely mutes all participants
   const handleMuteAll = useCallback(() => {
     if (!isHost) return;
-    socket?.emit('room:mute-all', { roomId });
+    socket?.emit("room:mute-all", { roomId });
     setPeers((prev) => prev.map((p) => ({ ...p, isAudioMuted: true })));
   }, [isHost, socket, roomId]);
 
@@ -955,7 +1146,9 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     isKickedRef.current = false;
     setIsKicked(false);
     setIsWaiting(true);
-    setWaitingMessage('Requesting to rejoin the room. Waiting for host approval...');
+    setWaitingMessage(
+      "Requesting to rejoin the room. Waiting for host approval...",
+    );
     if (!socket?.connected) {
       socket?.connect();
     }
@@ -974,7 +1167,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
         if (p?.id) {
           rosterById.set(p.id, {
             userId: p.id,
-            name: p.name || 'Collaborator',
+            name: p.name || "Collaborator",
             avatar: p.avatar,
             isHost: p.id === roomDetails.creatorId,
           });
@@ -984,7 +1177,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     if (currentUser?.id) {
       rosterById.set(currentUser.id, {
         userId: currentUser.id,
-        name: currentUser.name || 'Host',
+        name: currentUser.name || "Host",
         avatar: currentUser.avatar,
         isHost: true,
       });
@@ -994,7 +1187,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       if (uid && !rosterById.has(uid)) {
         rosterById.set(uid, {
           userId: uid,
-          name: p.name || 'Collaborator',
+          name: p.name || "Collaborator",
           avatar: p.avatar,
           isHost: uid === roomDetails?.creatorId,
         });
@@ -1002,11 +1195,11 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     });
 
     // 1. Immediately emit socket end-session for instant eviction across all clients
-    socket?.emit('room:end-session', { roomId: targetId });
+    socket?.emit("room:end-session", { roomId: targetId });
     // 2. Instantly update local state to terminated
     setIsRoomTerminated(true);
     setTerminationInfo({
-      reason: 'You ended this meeting for everyone.',
+      reason: "You ended this meeting for everyone.",
       endedAt: new Date().toISOString(),
       joinedUsers: Array.from(rosterById.values()),
     });
@@ -1017,7 +1210,11 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       .endRoom(targetId)
       .then((res) => {
         const ended = res?.data?.room;
-        if (ended && Array.isArray(ended.participants) && ended.participants.length > 0) {
+        if (
+          ended &&
+          Array.isArray(ended.participants) &&
+          ended.participants.length > 0
+        ) {
           setTerminationInfo((prev) => ({
             ...prev,
             joinedUsers: ended.participants.map((p) => ({
@@ -1034,29 +1231,29 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
   // Shared Room Pomodoro Timer Controls
   const handleStartTimer = useCallback(
-    (durationMinutes = 25, mode = 'focus') => {
+    (durationMinutes = 25, mode = "focus") => {
       if (!socket || !roomId) return;
-      socket.emit('timer:start', { roomId, durationMinutes, mode });
+      socket.emit("timer:start", { roomId, durationMinutes, mode });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handlePauseTimer = useCallback(() => {
     if (!socket || !roomId) return;
-    socket.emit('timer:pause', { roomId });
+    socket.emit("timer:pause", { roomId });
   }, [socket, roomId]);
 
   const handleResumeTimer = useCallback(() => {
     if (!socket || !roomId) return;
-    socket.emit('timer:resume', { roomId });
+    socket.emit("timer:resume", { roomId });
   }, [socket, roomId]);
 
   const handleResetTimer = useCallback(
-    (durationMinutes = 25, mode = 'focus') => {
+    (durationMinutes = 25, mode = "focus") => {
       if (!socket || !roomId) return;
-      socket.emit('timer:reset', { roomId, durationMinutes, mode });
+      socket.emit("timer:reset", { roomId, durationMinutes, mode });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   // Tool 4: Listen for goal completions from GoalsWidget (same tab or dashboard tab)
@@ -1065,14 +1262,14 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
 
     const emitGoalCompleted = (detail) => {
       const rawTitle =
-        typeof detail?.goalTitle === 'string'
+        typeof detail?.goalTitle === "string"
           ? detail.goalTitle
-          : typeof detail?.title === 'string'
-          ? detail.title
-          : '';
+          : typeof detail?.title === "string"
+            ? detail.title
+            : "";
       const title = rawTitle.trim();
       if (!title) return;
-      socket.emit('goal:completed', {
+      socket.emit("goal:completed", {
         roomId,
         goalId: detail.goalId,
         goalTitle: title,
@@ -1080,21 +1277,24 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
     };
 
     const handleWindowGoal = (event) => emitGoalCompleted(event?.detail);
-    window.addEventListener('learningroom:goal-completed', handleWindowGoal);
+    window.addEventListener("learningroom:goal-completed", handleWindowGoal);
 
     let channel = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel('learningroom_goals');
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel("learningroom_goals");
       channel.onmessage = (event) => {
         const msgType = event?.data?.type;
-        if (msgType === 'goal-completed' || msgType === 'GOAL_COMPLETED') {
+        if (msgType === "goal-completed" || msgType === "GOAL_COMPLETED") {
           emitGoalCompleted(event.data);
         }
       };
     }
 
     return () => {
-      window.removeEventListener('learningroom:goal-completed', handleWindowGoal);
+      window.removeEventListener(
+        "learningroom:goal-completed",
+        handleWindowGoal,
+      );
       if (channel) channel.close();
     };
   }, [socket, roomId, isJoinedRoom]);
@@ -1102,63 +1302,64 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
   // Tool 2: Doubt Board Actions
   const handleAddDoubt = useCallback(
     (text) => {
-      const trimmed = typeof text === 'string' ? text.trim() : '';
+      const trimmed = typeof text === "string" ? text.trim() : "";
       if (!socket || !roomId || !trimmed) return;
-      socket.emit('doubt:add', { roomId, text: trimmed });
+      socket.emit("doubt:add", { roomId, text: trimmed });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleResolveDoubt = useCallback(
     (doubtId) => {
       if (!socket || !roomId || !doubtId) return;
-      socket.emit('doubt:resolve', { roomId, doubtId });
+      socket.emit("doubt:resolve", { roomId, doubtId });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const handleDeleteDoubt = useCallback(
     (doubtId) => {
       if (!socket || !roomId || !doubtId) return;
-      socket.emit('doubt:delete', { roomId, doubtId });
+      socket.emit("doubt:delete", { roomId, doubtId });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const pendingDoubtCount = useMemo(
-    () => doubts.filter((d) => d.status === 'pending').length,
-    [doubts]
+    () => doubts.filter((d) => d.status === "pending").length,
+    [doubts],
   );
 
   // Tool 3: Desk Status Action
   const handleUpdateDeskStatus = useCallback(
     (nextStatus) => {
-      const clean = typeof nextStatus === 'string' ? nextStatus.trim().slice(0, 60) : '';
+      const clean =
+        typeof nextStatus === "string" ? nextStatus.trim().slice(0, 60) : "";
       setDeskStatus(clean);
       deskStatusRef.current = clean;
       try {
         if (clean) {
-          sessionStorage.setItem('learningroom_desk_status', clean);
+          sessionStorage.setItem("learningroom_desk_status", clean);
         } else {
-          sessionStorage.removeItem('learningroom_desk_status');
+          sessionStorage.removeItem("learningroom_desk_status");
         }
       } catch (_e) {
         // Ignore sessionStorage errors
       }
       if (socket && roomId && isJoinedRoom) {
-        socket.emit('user:status_update', { roomId, status: clean });
+        socket.emit("user:status_update", { roomId, status: clean });
       }
     },
-    [socket, roomId, isJoinedRoom]
+    [socket, roomId, isJoinedRoom],
   );
 
   // Tool 4: Goal High-Five & Toast Dismissal Actions
   const handleSendHighFive = useCallback(
     (celebrationId) => {
       if (!socket || !roomId || !celebrationId) return;
-      socket.emit('goal:high_five', { roomId, celebrationId });
+      socket.emit("goal:high_five", { roomId, celebrationId });
     },
-    [socket, roomId]
+    [socket, roomId],
   );
 
   const dismissGoalToast = useCallback((celebrationId) => {
@@ -1180,8 +1381,6 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       roomTitle,
       setRoomTitle,
       roomDetails,
-      isEditingTitle,
-      setIsEditingTitle,
       copiedLink,
       handleCopyInvite,
       isHost,
@@ -1225,6 +1424,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       setIsVideoGalleryOpen,
       isHandRaised,
       handleToggleHand,
+      handRaiseToasts,
       isScreenSharing,
       screenStream,
       toggleScreenShare,
@@ -1273,7 +1473,6 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       currentUser,
       roomTitle,
       roomDetails,
-      isEditingTitle,
       copiedLink,
       handleCopyInvite,
       isHost,
@@ -1309,6 +1508,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       isVideoGalleryOpen,
       isHandRaised,
       handleToggleHand,
+      handRaiseToasts,
       isScreenSharing,
       screenStream,
       toggleScreenShare,
@@ -1339,7 +1539,7 @@ export function RoomProvider({ roomId: rawRoomId, inviteToken = '', children }) 
       roomTheme,
       handleToggleRoomTheme,
       handleLeaveRoom,
-    ]
+    ],
   );
 
   return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;

@@ -342,11 +342,22 @@ class RoomStateManager {
     return peers ? Array.from(peers.values()) : [];
   }
 
-  // Update media flags (audio, video, hand-raise, screen share) of an active peer
+  // Update media flags (audio, video, hand-raise, screen share metadata) of an active peer
   public updatePeerMedia(
     roomId: string,
     socketId: string,
-    updates: Partial<Pick<PeerUser, "isAudioMuted" | "isVideoOff" | "isHandRaised" | "isScreenSharing">>
+    updates: Partial<
+      Pick<
+        PeerUser,
+        | "isAudioMuted"
+        | "isVideoOff"
+        | "isHandRaised"
+        | "isScreenSharing"
+        | "screenStreamId"
+        | "screenTrackId"
+        | "screenMid"
+      >
+    >
   ): PeerUser | null {
     const peer = this.getPeer(roomId, socketId);
     if (!peer) return null;

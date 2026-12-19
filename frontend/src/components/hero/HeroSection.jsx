@@ -57,8 +57,8 @@ export default function HeroSection({ onStartRoom, onJoinRoom }) {
 
         {/* Hero Subtitle */}
         <p className="text-[15.5px] sm:text-base leading-[1.65] text-[var(--color-text-secondary)] max-w-[560px] mb-7">
-          Pull up a chair at a persistent shared table. Combine live sketching,
-          instant chat, and video in one calm, tactile space.
+          Launch an instant or scheduled study room. Combine live Excalidraw
+          whiteboarding, Meet-style video, synced Pomodoro timers, and chat in one calm space.
         </p>
 
         {/* Action Controls & Hand-drawn "It's free!" Doodle */}
@@ -164,7 +164,7 @@ export default function HeroSection({ onStartRoom, onJoinRoom }) {
             />
           </div>
           <span className="text-xs sm:text-[13px] text-[var(--color-text-secondary)]">
-            Over <strong className="font-semibold text-[var(--color-text-primary)]">10,000+</strong> teams and study groups collaborate live.
+            Built for <strong className="font-semibold text-[var(--color-text-primary)]">students, study groups, and teams</strong> learning live together.
           </span>
         </div>
       </div>

@@ -1,9 +1,11 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { userApi } from '../../api/user.api';
 import { roomApi } from '../../api/room.api';
 import { useAuth } from '../../context/AuthContext';
 import { useCachedResource } from '../../hooks/useCachedResource';
 import { copyRoomInviteLink } from '../../utils/roomHelpers';
+import { studySunset } from '../../assets';
 import UserAvatar from '../common/UserAvatar';
 
 const FILTER_TABS = [
@@ -18,7 +20,16 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
   const { user } = useAuth();
   const [activeFilter, setActiveFilter] = useState('all');
   const [copiedRoomId, setCopiedRoomId] = useState(null);
-  const [expandedRosterRoomId, setExpandedRosterRoomId] = useState(null);
+  const [rosterModalRoom, setRosterModalRoom] = useState(null);
+
+  useEffect(() => {
+    if (!rosterModalRoom) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setRosterModalRoom(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [rosterModalRoom]);
 
   const {
     data: rooms,
@@ -118,8 +129,44 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
             return (
               <div
                 key={room.id}
-                className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md transition-all relative overflow-hidden"
+                className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] flex flex-col justify-between shadow-2xs hover:shadow-md transition-all relative overflow-hidden"
               >
+                {/* Room Thumbnail (16:9 YouTube-style cover with default fallback) */}
+                <div
+                  onClick={() => !isEnded && onOpenRoom(`${room.roomCode || room.id}${tokenQuery}`)}
+                  className={`relative aspect-video w-full bg-[#1C1E25] overflow-hidden ${!isEnded ? 'cursor-pointer' : ''}`}
+                >
+                  <img
+                    src={room.thumbnail || studySunset}
+                    alt={room.title}
+                    onError={(e) => {
+                      if (e.currentTarget.src !== studySunset) {
+                        e.currentTarget.src = studySunset;
+                      }
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/55 to-transparent">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-xs text-white ${
+                        isEnded
+                          ? 'bg-gray-700/85'
+                          : isScheduled
+                          ? 'bg-blue-600/85'
+                          : 'bg-emerald-600/90 flex items-center gap-1'
+                      }`}
+                    >
+                      {!isEnded && !isScheduled && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
+                      {room.status}
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/65 text-white backdrop-blur-xs">
+                      {room.isPrivate ? '🔒 Private' : '🌐 Public'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Card Body */}
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                 {/* Top tags */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -132,23 +179,7 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
                           👑 Creator (Host)
                         </span>
                       )}
-                      <span className="text-[10px] text-[var(--color-text-secondary)]">
-                        {room.isPrivate ? '🔒 Private' : '🌐 Public'}
-                      </span>
                     </div>
-
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        isEnded
-                          ? 'bg-gray-100 dark:bg-gray-800 text-gray-500'
-                          : isScheduled
-                          ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600'
-                          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 flex items-center gap-1'
-                      }`}
-                    >
-                      {!isEnded && !isScheduled && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
-                      {room.status}
-                    </span>
                   </div>
 
                   {/* Title & Code */}
@@ -176,100 +207,63 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
                   </div>
                 </div>
 
-                  {/* Bottom Actions & User Count / Host Joined Users Roster */}
+                  {/* Bottom Actions & Exact User Count / Joined Users Popup Trigger */}
                   {(() => {
                     const participantsList = Array.isArray(room.participants) ? room.participants : [];
-                    const totalJoined = room.participantCount ?? participantsList.length;
-                    const liveCount = room.liveParticipantsCount ?? 0;
-                    const isRosterExpanded = expandedRosterRoomId === room.id;
+                    const totalJoined = participantsList.length || room.participantCount || 0;
+                    const liveCount = isEnded ? 0 : room.liveParticipantsCount ?? 0;
 
                     return (
-                      <>
-                        <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)]">
-                            <span className="font-semibold text-[var(--color-text-primary)]">
-                              {isEnded
-                                ? `${totalJoined} user${totalJoined === 1 ? '' : 's'} joined`
-                                : liveCount > 0
-                                ? `${liveCount} active • ${totalJoined} joined`
-                                : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
-                            </span>
-                            {isHost && isEnded && totalJoined > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedRosterRoomId((prev) => (prev === room.id ? null : room.id))
-                                }
-                                className="text-[11px] font-bold text-[#543FE3] dark:text-[#A798FF] hover:underline cursor-pointer"
-                              >
-                                {isRosterExpanded ? 'Hide users ▲' : 'View users ▼'}
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {isHost && !isEnded && (
-                              <button
-                                type="button"
-                                onClick={() => handleEndRoom(room.id)}
-                                className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
-                                title="End meeting for all participants"
-                              >
-                                End Room
-                              </button>
-                            )}
-
-                            {!isEnded ? (
-                              <button
-                                type="button"
-                                onClick={() => onOpenRoom(`${room.roomCode || room.id}${tokenQuery}`)}
-                                className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-semibold text-xs px-4 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
-                              >
-                                Enter Room →
-                              </button>
-                            ) : (
-                              <span className="text-xs text-gray-400 italic">Terminated</span>
-                            )}
-                          </div>
+                      <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)]">
+                          <span className="font-semibold text-[var(--color-text-primary)]">
+                            {isEnded
+                              ? `${totalJoined} joined`
+                              : liveCount > 0
+                              ? `${liveCount} online • ${totalJoined} joined`
+                              : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
+                          </span>
+                          {totalJoined > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setRosterModalRoom(room)}
+                              className="text-[11px] font-bold text-[#543FE3] dark:text-[#A798FF] hover:underline cursor-pointer"
+                            >
+                              View users
+                            </button>
+                          )}
                         </div>
 
-                        {/* Host Post-Termination Joined Users List */}
-                        {isHost && isEnded && isRosterExpanded && (
-                          <div className="pt-2.5 border-t border-dashed border-[var(--color-border)] space-y-1.5">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-secondary)]">
-                              Joined Participants ({totalJoined})
-                            </div>
-                            <div className="max-h-36 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
-                              {participantsList.map((p, idx) => (
-                                <div
-                                  key={p.id || idx}
-                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--color-surface-secondary)]/70"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <UserAvatar
-                                      src={p.avatar}
-                                      name={p.name || 'User'}
-                                      className="w-5 h-5 rounded-full shrink-0"
-                                      fallbackBg="bg-[#543FE3] text-white font-bold"
-                                      textSize="text-[9px]"
-                                    />
-                                    <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
-                                      {p.name || 'Collaborator'}
-                                    </span>
-                                  </div>
-                                  {p.id === room.creatorId && (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
-                                      Host
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </>
+                        <div className="flex items-center gap-2">
+                          {isHost && !isEnded && (
+                            <button
+                              type="button"
+                              onClick={() => handleEndRoom(room.id)}
+                              className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                              title="End meeting for all participants"
+                            >
+                              End Room
+                            </button>
+                          )}
+
+                          {!isEnded ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenRoom(`${room.roomCode || room.id}${tokenQuery}`)}
+                              className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-semibold text-xs px-4 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
+                            >
+                              Enter Room →
+                            </button>
+                          ) : (
+                            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
+                              Ended
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     );
                   })()}
+                </div>
               </div>
             );
           })}
@@ -299,6 +293,111 @@ export default function MyRoomsView({ onOpenRoom, onOpenCreateRoom }) {
           </button>
         </div>
       )}
+
+      {/* Joined Users Popup Modal */}
+      {rosterModalRoom && typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Users in ${rosterModalRoom.title}`}
+            onClick={() => setRosterModalRoom(null)}
+            className="fixed inset-0 z-[100005] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
+            >
+              <div className="px-5 py-4 border-b border-[var(--color-border)] bg-[var(--color-surface-secondary)]/60 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-heading font-extrabold text-base text-[var(--color-text-primary)] truncate">
+                    {rosterModalRoom.title}
+                  </h3>
+                  <div className="flex items-center gap-2 mt-1 text-[11px] text-[var(--color-text-secondary)]">
+                    <span className="font-mono font-bold text-[#543FE3]">
+                      #{rosterModalRoom.roomCode || rosterModalRoom.id.slice(0, 8)}
+                    </span>
+                    <span>•</span>
+                    <span className="font-semibold">
+                      {(rosterModalRoom.participants || []).length} joined
+                    </span>
+                    <span>•</span>
+                    <span
+                      className={`font-bold ${
+                        rosterModalRoom.status === 'ENDED'
+                          ? 'text-gray-500'
+                          : rosterModalRoom.status === 'SCHEDULED'
+                          ? 'text-blue-600'
+                          : 'text-emerald-600'
+                      }`}
+                    >
+                      {rosterModalRoom.status}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRosterModalRoom(null)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer shrink-0"
+                  aria-label="Close popup"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto custom-scrollbar space-y-2">
+                {(rosterModalRoom.participants || []).length > 0 ? (
+                  rosterModalRoom.participants.map((p, idx) => (
+                    <div
+                      key={p.id || idx}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-[var(--color-surface-secondary)]/70 border border-[var(--color-border)]/50"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <UserAvatar
+                          src={p.avatar}
+                          name={p.name || 'Member'}
+                          className="w-9 h-9 rounded-full shrink-0"
+                          fallbackBg="bg-[#543FE3] text-white font-bold"
+                          textSize="text-xs"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)] truncate">
+                            {p.name || 'Member'}
+                          </div>
+                          {p.email && (
+                            <div className="text-[11px] text-[var(--color-text-secondary)] truncate">
+                              {p.email}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {p.id === rosterModalRoom.creatorId && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                          Host
+                        </span>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-center text-[var(--color-text-secondary)] py-6">
+                    No users have joined this room yet.
+                  </p>
+                )}
+              </div>
+
+              <div className="px-5 py-3 border-t border-[var(--color-border)] flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setRosterModalRoom(null)}
+                  className="px-4 py-1.5 rounded-full bg-[#543FE3] hover:bg-[#4330C8] text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

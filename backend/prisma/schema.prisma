@@ -1,5 +1,3 @@
-
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,7 +5,6 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
-
 
 enum RoomStatus {
   ACTIVE
@@ -27,75 +24,48 @@ enum RoomCategory {
 
 enum Tool {
   COMPILER
-  // Add more tools here as needed in the future (e.g. NOTES, TERMINAL, etc.)
 }
 
-// ------------------------------------
-// MODELS
-// ------------------------------------
-
 model User {
-  id        String   @id @default(uuid())
-  googleId  String   @unique // Unique Google OAuth subject ID
-  name      String
-  email     String   @unique
-  avatar    String?
-
-  // Rooms created by this user
-  createdRooms Room[] @relation("RoomCreator")
-
-  // Rooms joined by this user (implicit many-to-many)
-  joinedRooms  Room[] @relation("RoomParticipants")
-
-  // Personal goals and to-dos
+  id           String   @id @default(uuid())
+  googleId     String   @unique
+  name         String
+  email        String   @unique
+  avatar       String?
+  createdRooms Room[]   @relation("RoomCreator")
+  joinedRooms  Room[]   @relation("RoomParticipants")
   goals        Goal[]
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([email])
-  @@index([googleId])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model Room {
   id               String       @id @default(uuid())
-  roomCode         String       @unique // Unique short code for sharing and joining (e.g. LR-8492)
+  roomCode         String       @unique
   title            String       @default("Untitled Room")
   description      String?
-  category         RoomCategory @default(MEETING) // Standard standardized category
-  customCategory   String?                     // Custom category name if category == CUSTOM
+  thumbnail        String?
+  category         RoomCategory @default(MEETING)
+  customCategory   String?
   status           RoomStatus   @default(ACTIVE)
-
-  isPrivate        Boolean      @default(false) // Public vs Private room access
-  inviteToken      String?      @unique         // Unique access token for private invite links
-
-  // Creator / Host information
+  isPrivate        Boolean      @default(false)
+  inviteToken      String?      @unique
   creatorId        String
   creator          User         @relation("RoomCreator", fields: [creatorId], references: [id], onDelete: Cascade)
-
-  // Time & Duration tracking
-  createdAt        DateTime     @default(now()) // Creation time
-  scheduledAt      DateTime?                    // Planned start time if the room is scheduled
-  scheduledEndTime DateTime?                    // Planned end time (room auto-terminates when reached)
-  endedAt          DateTime?                    // Actual termination timestamp
-  duration         Int?                         // Duration in seconds (computed after room ends)
-
-  // Additional tools enabled at room creation (Whiteboard and Chat are standard defaults in every room)
+  scheduledAt      DateTime?
+  scheduledEndTime DateTime?
+  endedAt          DateTime?
+  duration         Int?
   tools            Tool[]       @default([])
-
-  // Users who joined this room (automatically maintained via implicit many-to-many relation)
   participants     User[]       @relation("RoomParticipants")
-
+  createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
   @@index([isPrivate])
-  @@index([inviteToken])
   @@index([category])
-  @@index([customCategory])
   @@index([creatorId])
-  @@index([roomCode])
-  @@index([status])
-  @@index([scheduledEndTime])
+  @@index([status, createdAt])
+  @@index([status, scheduledEndTime])
 }
 
 model Goal {
@@ -103,17 +73,14 @@ model Goal {
   title        String
   description  String?
   completed    Boolean   @default(false)
-  category     String?   @default("GENERAL") // e.g. "STUDY", "DSA", "CODING", "GENERAL"
-  targetCount  Int       @default(1)         // e.g. 5 study sessions, or 1 for standard todo
-  currentCount Int       @default(0)         // Progress counter towards target
+  category     String?   @default("GENERAL")
+  targetCount  Int       @default(1)
+  currentCount Int       @default(0)
   dueDate      DateTime?
-
   userId       String
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  @@index([userId])
-  @@index([completed])
+  @@index([userId, completed])
 }

@@ -11,7 +11,7 @@ const rawApiUrl =
     ? 'https://learning-room-backend.onrender.com/api/v1'
     : configuredApiUrl || 'http://localhost:5000/api/v1';
 
-const API_BASE_URL = rawApiUrl.endsWith('/api/v1') ? rawApiUrl : `${rawApiUrl}/api/v1`;
+export const API_BASE_URL = rawApiUrl.endsWith('/api/v1') ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,

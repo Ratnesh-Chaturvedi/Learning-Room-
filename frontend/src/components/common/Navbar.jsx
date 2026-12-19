@@ -66,11 +66,11 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
   return (
     <>
       <header className="sticky top-0 z-40 w-full px-4 sm:px-8 py-2.5 sm:py-3.5 backdrop-blur-md bg-[var(--color-background)]/90 border-b border-[var(--color-border)]/70 transition-colors duration-200">
-        <nav className="mx-auto flex max-w-[1240px] items-center justify-between">
+        <nav className="mx-auto flex max-w-[1240px] items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4">
           {/* Brand Logo */}
           <Link
             to="/"
-            className="flex items-center gap-2 sm:gap-2.5 font-heading text-base sm:text-xl font-extrabold tracking-tight text-[var(--color-text-primary)] hover:opacity-90 transition-opacity shrink-0 select-none"
+            className="flex items-center gap-2 sm:gap-2.5 font-heading text-base sm:text-xl font-extrabold tracking-tight text-[var(--color-text-primary)] hover:opacity-90 transition-opacity shrink-0 select-none md:justify-self-start"
             aria-label="Learning Room Home"
           >
             <img
@@ -86,14 +86,14 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
             </div>
           </Link>
 
-          {/* Desktop Center Navigation Links */}
-          <div className="hidden md:flex items-center gap-8 font-medium text-sm text-[var(--color-text-secondary)]">
+          {/* Desktop Center Navigation Links (centered equally from both ends) */}
+          <div className="hidden md:flex items-center justify-center gap-8 font-medium text-sm text-[var(--color-text-secondary)] md:justify-self-center whitespace-nowrap">
             {NAV_LINKS.map((item) => (
               <a
                 key={item.name}
                 href={item.href}
                 onClick={(e) => handleNavClick(e, item.href)}
-                className="hover:text-[var(--color-text-primary)] transition-colors duration-150"
+                className="hover:text-[var(--color-text-primary)] transition-colors duration-150 whitespace-nowrap"
               >
                 {item.name}
               </a>
@@ -101,7 +101,7 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
           </div>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 md:justify-self-end whitespace-nowrap">
             {/* Theme Toggle */}
             <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
 
@@ -124,23 +124,19 @@ export default function Navbar({ onOpenCreateRoom, theme, onToggleTheme }) {
                     Dashboard
                   </Link>
 
-                  {/* User Profile Avatar & Sign Out */}
-                  <div className="flex items-center gap-2 pl-1 border-l border-[var(--color-border)]">
+                  {/* User Profile Avatar (opens Settings) */}
+                  <Link
+                    to="/dashboard/settings"
+                    className="pl-1 border-l border-[var(--color-border)] flex items-center"
+                    title={user?.name || 'Settings'}
+                    aria-label="Open Settings"
+                  >
                     <img
                       src={user?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=96&auto=format&fit=crop&q=80'}
                       alt={user?.name || 'User'}
-                      className="w-8 h-8 rounded-full object-cover border border-[#543FE3]"
-                      title={user?.name}
+                      className="w-8 h-8 rounded-full object-cover border border-[#543FE3] hover:ring-2 hover:ring-[#543FE3]/30 transition-all"
                     />
-                    <button
-                      type="button"
-                      onClick={logout}
-                      className="text-xs font-semibold text-[var(--color-text-secondary)] hover:text-red-500 transition-colors cursor-pointer"
-                      title="Sign Out"
-                    >
-                      Sign Out
-                    </button>
-                  </div>
+                  </Link>
                 </>
               ) : (
                 <Link

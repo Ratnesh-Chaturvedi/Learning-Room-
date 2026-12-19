@@ -226,24 +226,41 @@ export default function HomeView({
 
             {isLoading ? (
               <div className="h-28 rounded-2xl border border-[var(--color-border)] p-4 animate-pulse bg-[var(--color-surface)]" />
-            ) : latestMyRoom ? (
-              <RoomCard
-                variant="horizontal"
-                title={latestMyRoom.title}
-                subtitle={latestMyRoom.description || 'Active persistent collaboration room.'}
-                thumbnail={studySunset}
-                status={latestMyRoom.status === 'ACTIVE' ? 'live' : 'scheduled'}
-                members={(() => {
-                  const total = latestMyRoom.participantCount ?? latestMyRoom.participants?.length ?? 1;
-                  const live = latestMyRoom.liveParticipantsCount ?? 0;
-                  return live > 0
-                    ? `${live} active (${total} joined)`
-                    : `${total} user${total === 1 ? '' : 's'}`;
-                })()}
-                onJoin={() => onOpenJoin?.(latestMyRoom.roomCode || latestMyRoom.id)}
-                buttonText="Enter Room →"
-              />
-            ) : (
+            ) : latestMyRoom ? (() => {
+              const participantsList = Array.isArray(latestMyRoom.participants)
+                ? latestMyRoom.participants
+                : [];
+              const total = latestMyRoom.participantCount ?? participantsList.length;
+              const live = latestMyRoom.status === 'ENDED' ? 0 : latestMyRoom.liveParticipantsCount ?? 0;
+              const roomStatus =
+                latestMyRoom.status === 'ENDED'
+                  ? 'ended'
+                  : latestMyRoom.status === 'SCHEDULED'
+                  ? 'scheduled'
+                  : 'live';
+              const extraCount =
+                participantsList.length > 3 ? `+${participantsList.length - 3}` : '';
+
+              return (
+                <RoomCard
+                  title={latestMyRoom.title}
+                  subtitle={latestMyRoom.description || 'Active persistent collaboration room.'}
+                  thumbnail={latestMyRoom.thumbnail || studySunset}
+                  status={roomStatus}
+                  avatars={participantsList.slice(0, 3)}
+                  avatarCount={extraCount}
+                  members={
+                    latestMyRoom.status === 'ENDED'
+                      ? `${total} joined`
+                      : live > 0
+                      ? `${live} online • ${total} joined`
+                      : `${total} user${total === 1 ? '' : 's'}`
+                  }
+                  onJoin={() => onOpenJoin?.(latestMyRoom.roomCode || latestMyRoom.id)}
+                  buttonText={latestMyRoom.status === 'SCHEDULED' ? 'Open Room →' : 'Enter Room →'}
+                />
+              );
+            })() : (
               <div className="rounded-2xl border border-dashed border-[var(--color-border)] p-6 text-center space-y-2 bg-[var(--color-surface)]">
                 <p className="text-xs text-[var(--color-text-secondary)]">
                   You haven't launched a room yet.
@@ -259,11 +276,11 @@ export default function HomeView({
             )}
           </div>
 
-          {/* ACTIVE PUBLIC ROOMS */}
+          {/* ACTIVE ROOMS */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-heading font-extrabold text-base text-[#18191F] dark:text-[#F3F4F6]">
-                Active Public Rooms
+                Active Rooms
               </h3>
               <button
                 type="button"
@@ -281,35 +298,67 @@ export default function HomeView({
                   <div className="h-12 rounded-xl border border-[var(--color-border)] p-3 animate-pulse bg-[var(--color-surface)]" />
                 </div>
               ) : recentRooms.length > 0 ? (
-                recentRooms.slice(0, 3).map((r) => (
-                  <div
-                    key={r.id}
-                    onClick={() => onOpenJoin?.(r.roomCode || r.id)}
-                    className="p-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[#543FE3] transition-all flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-[var(--color-text-primary)] line-clamp-1">
-                        {r.title}
+                recentRooms.slice(0, 3).map((r) => {
+                  const total = r.participantCount ?? r.participants?.length ?? 0;
+                  const live = r.status === 'ENDED' ? 0 : r.liveParticipantsCount ?? 0;
+                  const isEnded = r.status === 'ENDED';
+                  const isScheduled = r.status === 'SCHEDULED';
+                  return (
+                    <div
+                      key={r.id}
+                      onClick={() => !isEnded && onOpenJoin?.(r.roomCode || r.id)}
+                      className={`p-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] transition-all flex items-center gap-3 ${
+                        isEnded ? 'opacity-75' : 'hover:border-[#543FE3] cursor-pointer'
+                      }`}
+                    >
+                      <img
+                        src={r.thumbnail || studySunset}
+                        alt={r.title}
+                        onError={(e) => {
+                          if (e.currentTarget.src !== studySunset) {
+                            e.currentTarget.src = studySunset;
+                          }
+                        }}
+                        className={`w-16 h-10 rounded-lg object-cover shrink-0 bg-[#1C1E25] ${isEnded ? 'grayscale-[40%]' : ''}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-[var(--color-text-primary)] line-clamp-1">
+                          {r.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isEnded ? 'bg-gray-400' : isScheduled ? 'bg-blue-500' : 'bg-emerald-500'
+                            }`}
+                          />
+                          <span>{isEnded ? 'Ended' : isScheduled ? 'Scheduled' : 'Live'}</span>
+                          <span>•</span>
+                          <span>{r.isPrivate ? '🔒 Private' : '🌐 Public'}</span>
+                          <span>•</span>
+                          <span>
+                            {isEnded
+                              ? `${total} joined`
+                              : live > 0
+                              ? `${live} online`
+                              : `${total} user${total === 1 ? '' : 's'}`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        <span>{r.category}</span>
-                        <span>•</span>
-                        <span>
-                          {r.liveParticipantsCount > 0
-                            ? `${r.liveParticipantsCount} online`
-                            : `${r.participantCount ?? r.participants?.length ?? 1} user${(r.participantCount ?? r.participants?.length ?? 1) === 1 ? '' : 's'}`}
+                      {isEnded ? (
+                        <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 shrink-0">
+                          Ended
                         </span>
-                      </div>
+                      ) : (
+                        <span className="text-xs font-semibold text-[#543FE3] shrink-0">
+                          {r.isPrivate ? 'Request →' : 'Join →'}
+                        </span>
+                      )}
                     </div>
-                    <span className="text-xs font-semibold text-[#543FE3]">
-                      Join →
-                    </span>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <div className="p-4 rounded-xl border border-[var(--color-border)] text-center text-xs text-[var(--color-text-secondary)]">
-                  No public rooms right now. Start one!
+                  No active rooms right now. Start one!
                 </div>
               )}
             </div>

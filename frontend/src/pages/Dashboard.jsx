@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import {
-  footerPencil,
-  learningRoomLogo,
-} from '../assets';
+import { learningRoomLogo } from '../assets';
 import RoomModal from '../components/room/RoomModal';
 import HomeView from '../components/dashboard/HomeView';
 import ActivityView from '../components/dashboard/ActivityView';
@@ -186,38 +183,6 @@ export default function Dashboard() {
     </nav>
   );
 
-  const renderPencilDoodle = () => {
-    const isExplore = location.pathname.includes('/explore');
-    return (
-      <div className="pt-2 relative select-none mt-auto overflow-hidden">
-        {/* Soft Ambient Purple Glow in Bottom-Left Corner */}
-        <div className="absolute -bottom-6 -left-6 w-28 h-28 rounded-full bg-purple-300/35 dark:bg-purple-900/30 blur-xl pointer-events-none -z-10" />
-
-        <div className="font-handwriting text-2xl lg:text-[25px] font-bold text-[#1E1F24] dark:text-[#E8EAEE] leading-tight rotate-[-4deg] ml-2 mb-1">
-          {isExplore ? (
-            <>
-              Find your<br />community!
-            </>
-          ) : (
-            <>
-              Keep<br />Learning!
-            </>
-          )}
-          <div className="text-lg ml-3 -mt-0.5 select-none">◡̈</div>
-        </div>
-
-        {/* Pencil using footerPencil asset angled downward into bottom-left corner */}
-        <div className="w-32 lg:w-36 h-24 lg:h-26 relative -ml-3 -mb-1 pointer-events-none flex items-center justify-start">
-          <img
-            src={footerPencil}
-            alt="Hand-drawn purple pencil"
-            className="w-full h-auto object-contain rotate-[215deg] drop-shadow-xs select-none"
-          />
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div
       data-lenis-prevent
@@ -274,8 +239,6 @@ export default function Dashboard() {
 
             {renderNavList()}
           </div>
-
-          {renderPencilDoodle()}
         </aside>
       </div>
 
@@ -300,8 +263,6 @@ export default function Dashboard() {
 
           {renderNavList()}
         </div>
-
-        {renderPencilDoodle()}
       </aside>
 
       {/* Main scrollable content */}

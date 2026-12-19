@@ -1,9 +1,9 @@
-import React, { useCallback, useState } from 'react';
-import { useRoom } from '../../context/RoomContext';
-import { useTheme } from '../../context/ThemeContext';
-import { useRoomCountdown } from '../../hooks/useRoomCountdown';
-import { learningRoomLogo } from '../../assets';
-import AvatarStack from '../common/AvatarStack';
+import React, { useCallback, useState } from "react";
+import { useRoom } from "../../context/RoomContext";
+import { useTheme } from "../../context/ThemeContext";
+import { useRoomCountdown } from "../../hooks/useRoomCountdown";
+import { learningRoomLogo } from "../../assets";
+import AvatarStack from "../common/AvatarStack";
 import {
   CameraIcon,
   ChatBubbleIcon,
@@ -16,23 +16,39 @@ import {
   ThemeIcon,
   ToolsGridIcon,
   VideoGridIcon,
-} from '../common/Icons';
+} from "../common/Icons";
 
-function HeaderTimerBadge({ roomTimer, serverOffsetMs = 0, isToolsOpen = false }) {
-  const { formattedTime } = useRoomCountdown(roomTimer, serverOffsetMs);
-  if (!roomTimer?.isRunning) return null;
+function HeaderTimerBadge({
+  roomTimer,
+  serverOffsetMs = 0,
+  isToolsOpen = false,
+}) {
+  const { remainingSec, formattedTime } = useRoomCountdown(
+    roomTimer,
+    serverOffsetMs,
+  );
+  const fullDurationSec = (roomTimer?.durationMinutes || 25) * 60;
+  const isPaused =
+    !roomTimer?.isRunning &&
+    roomTimer?.endsAt === null &&
+    remainingSec > 0 &&
+    (remainingSec < fullDurationSec || Boolean(roomTimer?.startedBy));
+  if (!roomTimer?.isRunning && !isPaused) return null;
 
   return (
     <span
       className={`font-mono text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-full ${
         isToolsOpen
-          ? 'bg-white/20 text-white'
-          : roomTimer.mode === 'break'
-          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-          : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+          ? "bg-white/20 text-white"
+          : isPaused
+            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+            : roomTimer.mode === "break"
+              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+              : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
       }`}
     >
-      {roomTimer.mode === 'break' ? '☕' : '🔥'} {formattedTime}
+      {isPaused ? "⏸" : roomTimer.mode === "break" ? "☕" : "🔥"}{" "}
+      {formattedTime}
     </span>
   );
 }
@@ -42,10 +58,7 @@ export default function RoomHeader() {
   const {
     roomId,
     roomTitle,
-    setRoomTitle,
     isSocketConnected = true,
-    isEditingTitle,
-    setIsEditingTitle,
     copiedLink,
     handleCopyInvite,
     isMuted,
@@ -62,7 +75,7 @@ export default function RoomHeader() {
     pendingDoubtCount = 0,
     roomTimer,
     timerServerOffsetMs = 0,
-    deskStatus = '',
+    deskStatus = "",
     peers = [],
     currentUser,
     isVideoGalleryOpen,
@@ -84,7 +97,7 @@ export default function RoomHeader() {
   const onToggleTheme = handleToggleRoomTheme ?? themeContext.toggleTheme;
   const toggleVideoGallery = useCallback(
     () => setIsVideoGalleryOpen?.((prev) => !prev),
-    [setIsVideoGalleryOpen]
+    [setIsVideoGalleryOpen],
   );
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -93,7 +106,7 @@ export default function RoomHeader() {
   return (
     <>
       {/* 1. TOP ROOM NAVIGATION HEADER */}
-      <header className="h-14 sm:h-16 px-2.5 sm:px-4 md:px-5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/90 backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 z-40 shadow-xs max-w-full overflow-hidden">
+      <header className="h-14 sm:h-16 px-2.5 sm:px-4 md:px-5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/90 backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 z-40 shadow-xs max-w-full overflow-visible">
         {/* Left: Back button + Brand logo + Room Name + Code pill */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink">
           {/* Back to Dashboard */}
@@ -119,25 +132,12 @@ export default function RoomHeader() {
 
           {/* Room Title & Room ID Badge */}
           <div className="flex items-center gap-1.5 min-w-0">
-            {isEditingTitle ? (
-              <input
-                type="text"
-                value={roomTitle}
-                autoFocus
-                onBlur={() => setIsEditingTitle(false)}
-                onKeyDown={(e) => e.key === 'Enter' && setIsEditingTitle(false)}
-                onChange={(e) => setRoomTitle(e.target.value)}
-                className="font-heading font-extrabold text-xs sm:text-base bg-[var(--color-surface-secondary)] border border-[var(--color-brand)] rounded px-1.5 py-0.5 outline-none max-w-[90px] xs:max-w-[130px] sm:max-w-[240px]"
-              />
-            ) : (
-              <h1
-                onClick={() => setIsEditingTitle(true)}
-                className="font-heading font-extrabold text-xs sm:text-sm md:text-base text-[var(--color-text-primary)] truncate max-w-[70px] xs:max-w-[110px] sm:max-w-[180px] md:max-w-none cursor-pointer hover:underline decoration-dotted"
-                title={`${roomTitle} (Click to rename)`}
-              >
-                {roomTitle}
-              </h1>
-            )}
+            <h1
+              className="font-heading font-extrabold text-xs sm:text-sm md:text-base text-[var(--color-text-primary)] truncate max-w-[70px] xs:max-w-[110px] sm:max-w-[180px] md:max-w-none select-none"
+              title={roomTitle}
+            >
+              {roomTitle}
+            </h1>
 
             {/* Room ID Badge with 1-click Copy */}
             <button
@@ -160,22 +160,24 @@ export default function RoomHeader() {
         {/* Center: Live Indicator + Collaborator Avatars */}
         <div className="hidden lg:flex items-center gap-2.5 shrink-0">
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-xs font-semibold shadow-2xs">
-            <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span
+              className={`w-2 h-2 rounded-full ${isSocketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`}
+            />
             <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">
-              {isSocketConnected ? 'Live' : 'Connecting'}
+              {isSocketConnected ? "Live" : "Connecting"}
             </span>
           </div>
 
           <AvatarStack
             showLeadUser
             leadAvatar={currentUser?.avatar}
-            leadAlt={currentUser?.name || 'You'}
+            leadAlt={currentUser?.name || "You"}
             leadStatus={deskStatus}
             avatars={peers.slice(0, 3)}
-            extraCount={peers.length > 3 ? `+${peers.length - 3}` : ''}
-            size="w-6 h-6"
+            extraCount={peers.length > 3 ? `+${peers.length - 3}` : ""}
+            size="md"
             onClick={() => setIsMembersOpen?.((prev) => !prev)}
-            title={`Click to view all ${totalConnected} room members and moderation controls`}
+            title={`Click to view all ${totalConnected} room members and statuses`}
           />
         </div>
 
@@ -188,9 +190,19 @@ export default function RoomHeader() {
             className="sm:hidden flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold bg-[var(--color-surface-secondary)] border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-all cursor-pointer"
             title="View members"
           >
-            <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span
+              className={`w-2 h-2 rounded-full ${isSocketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`}
+            />
             <span>{totalConnected}</span>
-            <svg className="w-3 h-3 text-[var(--color-text-secondary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg
+              className="w-3 h-3 text-[var(--color-text-secondary)]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
               <circle cx="9" cy="7" r="4" />
             </svg>
@@ -217,7 +229,15 @@ export default function RoomHeader() {
               title="Leave room"
             >
               <span>Leave</span>
-              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                className="w-3 h-3"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
@@ -231,10 +251,10 @@ export default function RoomHeader() {
             onClick={() => handleToggleMute()}
             className={`hidden sm:flex p-1.5 sm:p-2 rounded-full transition-all cursor-pointer ${
               isMuted
-                ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
-            title={isMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+            title={isMuted ? "Unmute Microphone" : "Mute Microphone"}
           >
             <MicIcon muted={isMuted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
@@ -247,12 +267,15 @@ export default function RoomHeader() {
             }}
             className={`hidden sm:flex p-1.5 sm:p-2 rounded-full transition-all cursor-pointer ${
               !isVideoOn
-                ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
-            title={isVideoOn ? 'Turn Camera Off' : 'Turn Camera On'}
+            title={isVideoOn ? "Turn Camera Off" : "Turn Camera On"}
           >
-            <CameraIcon off={!isVideoOn} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <CameraIcon
+              off={!isVideoOn}
+              className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+            />
           </button>
 
           {toggleScreenShare && (
@@ -261,10 +284,14 @@ export default function RoomHeader() {
               onClick={toggleScreenShare}
               className={`hidden sm:flex p-1.5 sm:p-2 rounded-full transition-all cursor-pointer ${
                 isScreenSharing
-                  ? 'bg-[#543FE3] text-white shadow-md shadow-indigo-500/30 ring-2 ring-[#543FE3]/50 animate-pulse'
-                  : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                  ? "bg-[#543FE3] text-white shadow-md shadow-indigo-500/30 ring-2 ring-[#543FE3]/50 animate-pulse"
+                  : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
               }`}
-              title={isScreenSharing ? 'Stop Screen Sharing' : 'Share Screen (Google Meet style)'}
+              title={
+                isScreenSharing
+                  ? "Stop Screen Sharing"
+                  : "Share Screen (Google Meet style)"
+              }
             >
               <ScreenShareIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
@@ -275,10 +302,14 @@ export default function RoomHeader() {
             onClick={toggleVideoGallery}
             className={`hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               isVideoGalleryOpen
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
-            title={isVideoGalleryOpen ? 'Hide Video Popup' : 'Show Video Popup (Faces & Webcams)'}
+            title={
+              isVideoGalleryOpen
+                ? "Hide Video Popup"
+                : "Show Video Popup (Faces & Webcams)"
+            }
           >
             <VideoGridIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="hidden xl:inline">Video Grid</span>
@@ -290,16 +321,20 @@ export default function RoomHeader() {
             onClick={() => setIsMembersOpen?.((prev) => !prev)}
             className={`hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               isMembersOpen
-                ? 'bg-[#543FE3] text-white shadow-xs'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-[#543FE3] text-white shadow-xs"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
             title="View all room members and moderation controls"
           >
             <MembersIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="hidden lg:inline">Members</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-              isMembersOpen ? 'bg-white/20 text-white' : 'bg-[#543FE3]/15 text-[#543FE3]'
-            }`}>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                isMembersOpen
+                  ? "bg-white/20 text-white"
+                  : "bg-[#543FE3]/15 text-[#543FE3]"
+              }`}
+            >
               {totalConnected}
             </span>
           </button>
@@ -310,11 +345,11 @@ export default function RoomHeader() {
             onClick={handleToggleHand}
             className={`hidden sm:flex p-1.5 sm:p-2 rounded-full transition-all cursor-pointer ${
               isHandRaised
-                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300 ring-2 ring-amber-400'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300 ring-2 ring-amber-400"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
-            title={isHandRaised ? 'Lower Hand' : 'Raise Hand'}
-            aria-label={isHandRaised ? 'Lower Hand' : 'Raise Hand'}
+            title={isHandRaised ? "Lower Hand" : "Raise Hand"}
+            aria-label={isHandRaised ? "Lower Hand" : "Raise Hand"}
           >
             <HandRaiseIcon className="w-4 h-4" />
           </button>
@@ -327,8 +362,8 @@ export default function RoomHeader() {
             aria-expanded={isToolsOpen}
             className={`hidden sm:flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               isToolsOpen
-                ? 'bg-[var(--color-brand)] text-white shadow-xs'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-[var(--color-brand)] text-white shadow-xs"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
             title="Study Tools (Timer, Doubts, Status, Goals)"
           >
@@ -342,7 +377,9 @@ export default function RoomHeader() {
             {pendingDoubtCount > 0 && (
               <span
                 className={`min-w-4 h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
-                  isToolsOpen ? 'bg-white text-[var(--color-brand)]' : 'bg-amber-500 text-white'
+                  isToolsOpen
+                    ? "bg-white text-[var(--color-brand)]"
+                    : "bg-amber-500 text-white"
                 }`}
               >
                 {pendingDoubtCount}
@@ -356,15 +393,17 @@ export default function RoomHeader() {
             onClick={() => setIsChatOpen((prev) => !prev)}
             className={`hidden sm:flex items-center gap-1 p-1.5 sm:px-3 sm:py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               isChatOpen
-                ? 'bg-[var(--color-brand)] text-white shadow-xs'
-                : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+                ? "bg-[var(--color-brand)] text-white shadow-xs"
+                : "bg-[var(--color-surface-secondary)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
             }`}
             title="Toggle Live Chat"
           >
             <ChatBubbleIcon className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Chat</span>
             {unreadChatCount > 0 && (
-              <span className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center ${isChatOpen ? 'bg-white text-[var(--color-brand)]' : 'bg-[var(--color-brand)] text-white'}`}>
+              <span
+                className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center ${isChatOpen ? "bg-white text-[var(--color-brand)]" : "bg-[var(--color-brand)] text-white"}`}
+              >
                 {unreadChatCount}
               </span>
             )}
@@ -379,7 +418,7 @@ export default function RoomHeader() {
           >
             <ThemeIcon
               theme={theme}
-              className={`w-4 h-4 ${theme === 'dark' ? 'text-amber-400' : 'text-gray-700'}`}
+              className={`w-4 h-4 ${theme === "dark" ? "text-amber-400" : "text-gray-700"}`}
             />
           </button>
 
@@ -392,7 +431,11 @@ export default function RoomHeader() {
               title="End meeting for all participants"
             >
               <span className="hidden lg:inline">End Meeting</span>
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
                 <rect width="14" height="14" x="5" y="5" rx="2" />
               </svg>
             </button>
@@ -404,7 +447,15 @@ export default function RoomHeader() {
               title="Leave room"
             >
               <span className="hidden lg:inline">Leave</span>
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
@@ -425,13 +476,15 @@ export default function RoomHeader() {
           onClick={() => handleToggleMute()}
           className={`flex-1 py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer min-h-[46px] ${
             isMuted
-              ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400'
-              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+              ? "bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400"
+              : "text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
           }`}
-          title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+          title={isMuted ? "Unmute Mic" : "Mute Mic"}
         >
           <MicIcon muted={isMuted} className="w-4 h-4" />
-          <span className="text-[10px] font-semibold leading-tight">{isMuted ? 'Muted' : 'Mic On'}</span>
+          <span className="text-[10px] font-semibold leading-tight">
+            {isMuted ? "Muted" : "Mic On"}
+          </span>
         </button>
 
         {/* 2. Camera On / Off */}
@@ -443,13 +496,15 @@ export default function RoomHeader() {
           }}
           className={`flex-1 py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer min-h-[46px] ${
             !isVideoOn
-              ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400'
-              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+              ? "bg-rose-100 text-rose-600 dark:bg-rose-950/80 dark:text-rose-400"
+              : "text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
           }`}
-          title={isVideoOn ? 'Turn Camera Off' : 'Turn Camera On'}
+          title={isVideoOn ? "Turn Camera Off" : "Turn Camera On"}
         >
           <CameraIcon off={!isVideoOn} className="w-4 h-4" />
-          <span className="text-[10px] font-semibold leading-tight">{isVideoOn ? 'Camera' : 'Cam Off'}</span>
+          <span className="text-[10px] font-semibold leading-tight">
+            {isVideoOn ? "Camera" : "Cam Off"}
+          </span>
         </button>
 
         {/* 3. Video Grid Toggle (Faces & Screens) */}
@@ -458,15 +513,17 @@ export default function RoomHeader() {
           onClick={toggleVideoGallery}
           className={`flex-1 py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 relative transition-all cursor-pointer min-h-[46px] ${
             isVideoGalleryOpen
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
           }`}
           title="Toggle Video Grid"
         >
           <VideoGridIcon className="w-4 h-4" />
           <span className="text-[10px] font-semibold leading-tight">Video</span>
           {totalConnected > 0 && (
-            <span className={`absolute top-1 right-1.5 px-1 py-0.2 rounded-full text-[9px] font-bold ${isVideoGalleryOpen ? 'bg-white text-emerald-700' : 'bg-emerald-600 text-white'}`}>
+            <span
+              className={`absolute top-1 right-1.5 px-1 py-0.2 rounded-full text-[9px] font-bold ${isVideoGalleryOpen ? "bg-white text-emerald-700" : "bg-emerald-600 text-white"}`}
+            >
               {totalConnected}
             </span>
           )}
@@ -478,15 +535,17 @@ export default function RoomHeader() {
           onClick={() => setIsChatOpen((prev) => !prev)}
           className={`flex-1 py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 relative transition-all cursor-pointer min-h-[46px] ${
             isChatOpen
-              ? 'bg-[var(--color-brand)] text-white shadow-xs'
-              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
+              ? "bg-[var(--color-brand)] text-white shadow-xs"
+              : "text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
           }`}
           title="Toggle Live Chat"
         >
           <ChatBubbleIcon className="w-4 h-4" />
           <span className="text-[10px] font-semibold leading-tight">Chat</span>
           {unreadChatCount > 0 && (
-            <span className={`absolute top-1 right-1.5 px-1 py-0.2 rounded-full text-[9px] font-bold ${isChatOpen ? 'bg-white text-[var(--color-brand)]' : 'bg-[var(--color-brand)] text-white'}`}>
+            <span
+              className={`absolute top-1 right-1.5 px-1 py-0.2 rounded-full text-[9px] font-bold ${isChatOpen ? "bg-white text-[var(--color-brand)]" : "bg-[var(--color-brand)] text-white"}`}
+            >
               {unreadChatCount}
             </span>
           )}
@@ -498,12 +557,20 @@ export default function RoomHeader() {
           onClick={() => setIsMobileMenuOpen(true)}
           className={`flex-1 py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer min-h-[46px] ${
             isMobileMenuOpen
-              ? 'bg-[var(--color-surface-hover)] text-[var(--color-text-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]'
+              ? "bg-[var(--color-surface-hover)] text-[var(--color-text-primary)]"
+              : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
           }`}
           title="More Options"
         >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <svg
+            className="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
             <circle cx="12" cy="12" r="1.5" />
             <circle cx="6" cy="12" r="1.5" />
             <circle cx="18" cy="12" r="1.5" />
@@ -528,7 +595,9 @@ export default function RoomHeader() {
 
             <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border)]">
               <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                <span
+                  className={`w-2 h-2 rounded-full ${isSocketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`}
+                />
                 <span className="font-heading font-extrabold text-sm text-[var(--color-text-primary)]">
                   Meeting Options
                 </span>
@@ -553,9 +622,13 @@ export default function RoomHeader() {
             >
               <span className="flex items-center gap-3">
                 <HandRaiseIcon className="w-5 h-5 text-amber-500" />
-                <span>{isHandRaised ? 'Lower Hand' : 'Raise Hand'}</span>
+                <span>{isHandRaised ? "Lower Hand" : "Raise Hand"}</span>
               </span>
-              {isHandRaised && <span className="text-[11px] text-amber-600 font-bold">Raised</span>}
+              {isHandRaised && (
+                <span className="text-[11px] text-amber-600 font-bold">
+                  Raised
+                </span>
+              )}
             </button>
 
             {toggleScreenShare && (
@@ -569,9 +642,15 @@ export default function RoomHeader() {
               >
                 <span className="flex items-center gap-3">
                   <ScreenShareIcon className="w-5 h-5 text-[var(--color-brand)]" />
-                  <span>{isScreenSharing ? 'Stop Screen Sharing' : 'Share Screen'}</span>
+                  <span>
+                    {isScreenSharing ? "Stop Screen Sharing" : "Share Screen"}
+                  </span>
                 </span>
-                {isScreenSharing && <span className="text-[11px] text-blue-600 font-bold">Sharing</span>}
+                {isScreenSharing && (
+                  <span className="text-[11px] text-blue-600 font-bold">
+                    Sharing
+                  </span>
+                )}
               </button>
             )}
 
@@ -590,7 +669,10 @@ export default function RoomHeader() {
               </span>
               {roomTimer?.isRunning || pendingDoubtCount > 0 ? (
                 <span className="flex items-center gap-1.5">
-                  <HeaderTimerBadge roomTimer={roomTimer} serverOffsetMs={timerServerOffsetMs} />
+                  <HeaderTimerBadge
+                    roomTimer={roomTimer}
+                    serverOffsetMs={timerServerOffsetMs}
+                  />
                   {pendingDoubtCount > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300">
                       {pendingDoubtCount} doubts
@@ -632,9 +714,11 @@ export default function RoomHeader() {
               <span className="flex items-center gap-3">
                 <ThemeIcon
                   theme={theme}
-                  className={`w-5 h-5 ${theme === 'dark' ? 'text-amber-400' : 'text-slate-700'}`}
+                  className={`w-5 h-5 ${theme === "dark" ? "text-amber-400" : "text-slate-700"}`}
                 />
-                <span>Switch to {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                <span>
+                  Switch to {theme === "dark" ? "Light Mode" : "Dark Mode"}
+                </span>
               </span>
             </button>
 
@@ -650,7 +734,11 @@ export default function RoomHeader() {
                 <CopyIcon className="w-5 h-5 text-emerald-500" />
                 <span>Copy Invite Link</span>
               </span>
-              {copiedLink && <span className="text-xs text-emerald-600 font-bold">Copied!</span>}
+              {copiedLink && (
+                <span className="text-xs text-emerald-600 font-bold">
+                  Copied!
+                </span>
+              )}
             </button>
           </div>
         </div>

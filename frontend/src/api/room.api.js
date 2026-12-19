@@ -15,12 +15,13 @@ function getSearchRoomsKey(params = {}) {
   return `rooms:search:${normalized}`;
 }
 
-function invalidateRoomLists() {
+export function invalidateRoomLists() {
   invalidateCachePrefix('my-rooms:');
   invalidateCachePrefix('rooms:');
 }
 
 export const roomApi = {
+  invalidateRoomLists,
   // Search and filter rooms (cached + deduplicated + SWR)
   searchRooms: async (params = {}, options = {}) => {
     return cachedFetch(
