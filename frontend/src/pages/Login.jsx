@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { API_BASE_URL } from '../api/client';
 import { learningRoomLogo } from '../assets';
 import ThemeToggle from '../components/common/ThemeToggle';
 
@@ -38,8 +39,7 @@ export default function Login() {
   const handleGoogleSignIn = () => {
     setIsLoading(true);
     setErrorMessage('');
-    const backendUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
-    window.location.href = `${backendUrl}/auth/google`;
+    window.location.href = `${API_BASE_URL}/auth/google`;
   };
 
   return (

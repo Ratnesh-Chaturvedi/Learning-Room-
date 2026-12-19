@@ -173,7 +173,18 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       return;
     }
 
-    const name = authUser?.name || user?.name || "Collaborator";
+    const pickDisplayName = (...candidates: Array<string | null | undefined>) => {
+      for (const value of candidates) {
+        const trimmed = typeof value === "string" ? value.trim() : "";
+        if (trimmed && trimmed.toLowerCase() !== "collaborator") return trimmed;
+      }
+      const emailPrefix =
+        typeof authUser?.email === "string" && authUser.email.includes("@")
+          ? authUser.email.split("@")[0]
+          : "";
+      return emailPrefix || "Member";
+    };
+    const name = pickDisplayName(authUser?.name, user?.name);
     const avatar = authUser?.avatar || user?.avatar;
 
     // 1. Check if room is ended in cache or ended registry
@@ -347,8 +358,12 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       return;
     }
 
-    // Private room knock gate
+    // Private room knock gate (preserve deskStatus so peers see it immediately after admission)
     if (isPrivate && !isHost && !isAlreadyParticipant && !hasValidInvite) {
+      const knockDeskStatus =
+        typeof initialMediaState?.deskStatus === "string"
+          ? initialMediaState.deskStatus.trim().slice(0, 48)
+          : "";
       enqueueWaitingPeer(
         io,
         socket,
@@ -360,6 +375,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
           userId,
           name,
           avatar,
+          ...(knockDeskStatus ? { deskStatus: knockDeskStatus } : {}),
           requestedAt: new Date().toISOString(),
         },
         "Waiting for the host to let you in..."
@@ -425,6 +441,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
         isAudioMuted: false,
         isVideoOff: false,
         isHandRaised: false,
+        ...(waitingPeer.deskStatus ? { deskStatus: waitingPeer.deskStatus } : {}),
         joinedAt: new Date().toISOString(),
       },
     });
@@ -457,9 +474,9 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     socket.emit("room:waiting-queue", { roomId: payload.roomId, queue });
   });
 
-  // Relay WebRTC offer
+  // Relay WebRTC offer (preserve explicit screen share stream/track/mid metadata)
   socket.on("webrtc:offer", (payload: WebRtcOfferPayload) => {
-    const { targetSocketId, sdp } = payload;
+    const { targetSocketId, sdp, screenStreamId, screenTrackId, screenMid } = payload;
     if (!targetSocketId || !sdp) return;
 
     const { roomId, banned } = isSenderBannedInRoom(socket);
@@ -470,18 +487,27 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       callerSocketId: socket.id,
       sdp,
       caller: callerPeer,
+      screenStreamId: screenStreamId ?? callerPeer?.screenStreamId ?? null,
+      screenTrackId: screenTrackId ?? callerPeer?.screenTrackId ?? null,
+      screenMid: screenMid ?? callerPeer?.screenMid ?? null,
     });
   });
 
-  // Relay WebRTC answer
+  // Relay WebRTC answer (preserve explicit screen share stream/track/mid metadata)
   socket.on("webrtc:answer", (payload: WebRtcAnswerPayload) => {
-    const { targetSocketId, sdp } = payload;
+    const { targetSocketId, sdp, screenStreamId, screenTrackId, screenMid } = payload;
     if (!targetSocketId || !sdp) return;
-    if (isSenderBannedInRoom(socket).banned) return;
 
+    const { roomId, banned } = isSenderBannedInRoom(socket);
+    if (banned) return;
+
+    const responderPeer = roomId ? roomStateManager.getPeer(roomId, socket.id) : null;
     io.to(targetSocketId).emit("webrtc:answer", {
       responderSocketId: socket.id,
       sdp,
+      screenStreamId: screenStreamId ?? responderPeer?.screenStreamId ?? null,
+      screenTrackId: screenTrackId ?? responderPeer?.screenTrackId ?? null,
+      screenMid: screenMid ?? responderPeer?.screenMid ?? null,
     });
   });
 

@@ -17,6 +17,7 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
   const [activeFilter, setActiveFilter] = useState('Full History');
   const [timeFilter, setTimeFilter] = useState('This week');
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
+  const [expandedRoomId, setExpandedRoomId] = useState(null);
 
   const {
     data: rooms,
@@ -337,80 +338,125 @@ export default function ActivityView({ onOpenRoom, onOpenCreateRoom }) {
                     {filteredRooms.slice(0, 5).map((room, index) => {
                       const isCreator = room.creatorId === user?.id;
                       const participantsList = Array.isArray(room.participants) ? room.participants : [];
+                      const totalJoined = room.participantCount ?? participantsList.length;
+                      const isExpanded = expandedRoomId === room.id;
 
                       return (
                         <div
                           key={room.id}
-                          className="relative group cursor-pointer"
-                          onClick={() => onOpenRoom && onOpenRoom(room.roomCode || room.id)}
+                          className="relative group"
                         >
                           {/* Number Badge on Timeline */}
                           <div className="absolute -left-6 top-3.5 w-6 h-6 rounded-full bg-[#EAE5FC] dark:bg-[#342D59] text-[#543FE3] dark:text-[#B6A8FF] flex items-center justify-center text-xs font-extrabold ring-4 ring-[#FAF8F5] dark:ring-[#121316]">
                             {index + 1}
                           </div>
 
-                          <div className="bg-[#FAF9F6] dark:bg-[#242732] border border-[#EAE5DE] dark:border-[#2D303A] rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-2xs hover:border-[#6C52EE]/60 hover:shadow-xs transition-all">
-                            <div className="space-y-1 min-w-0 flex-1">
-                              <h4 className="font-bold text-xs sm:text-sm text-[#18191F] dark:text-[#F3F4F6] truncate">
-                                {isCreator ? `Created ${room.title}` : `Joined ${room.title}`}
-                              </h4>
-                              <div className="flex items-center gap-2 text-[11px] sm:text-xs flex-wrap">
-                                <span className="text-[#717382] dark:text-[#9193A1]">
-                                  {formatTimeAgo(room.createdAt)}
-                                </span>
-
-                                {room.status === 'ACTIVE' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                    Live session
+                          <div className="bg-[#FAF9F6] dark:bg-[#242732] border border-[#EAE5DE] dark:border-[#2D303A] rounded-2xl p-3.5 shadow-2xs hover:border-[#6C52EE]/60 hover:shadow-xs transition-all space-y-2.5">
+                            <div
+                              className="flex items-center justify-between gap-3 cursor-pointer"
+                              onClick={() => onOpenRoom && onOpenRoom(room.roomCode || room.id)}
+                            >
+                              <div className="space-y-1 min-w-0 flex-1">
+                                <h4 className="font-bold text-xs sm:text-sm text-[#18191F] dark:text-[#F3F4F6] truncate">
+                                  {isCreator ? `Created ${room.title}` : `Joined ${room.title}`}
+                                </h4>
+                                <div className="flex items-center gap-2 text-[11px] sm:text-xs flex-wrap">
+                                  <span className="text-[#717382] dark:text-[#9193A1]">
+                                    {formatTimeAgo(room.createdAt)}
                                   </span>
-                                )}
 
-                                {room.status === 'SCHEDULED' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/40">
-                                    📅 {formatScheduledDate(room.scheduledAt)}
+                                  {room.status === 'ACTIVE' && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      Live session
+                                    </span>
+                                  )}
+
+                                  {room.status === 'SCHEDULED' && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/40">
+                                      📅 {formatScheduledDate(room.scheduledAt)}
+                                    </span>
+                                  )}
+
+                                  {room.status === 'ENDED' && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800/40">
+                                      ✓ Completed {room.duration ? `(${Math.floor(room.duration / 60)}m)` : ''}
+                                    </span>
+                                  )}
+
+                                  <span className="text-[#717382] dark:text-[#9193A1] font-medium">
+                                    • {totalJoined} user{totalJoined === 1 ? '' : 's'}
                                   </span>
-                                )}
+                                </div>
+                              </div>
 
-                                {room.status === 'ENDED' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800/40">
-                                    ✓ Completed {room.duration ? `(${Math.floor(room.duration / 60)}m)` : ''}
-                                  </span>
+                              {/* Participant Avatars + Expand toggle */}
+                              <div className="flex items-center gap-2 flex-shrink-0">
+                                <div className="flex items-center -space-x-1.5">
+                                  {participantsList.slice(0, 3).map((p, pIdx) => (
+                                    <UserAvatar
+                                      key={p.id || pIdx}
+                                      src={p.avatar}
+                                      name={p.name || 'User'}
+                                      title={p.name || 'Participant'}
+                                      className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
+                                      fallbackBg="bg-[#543FE3] text-white font-bold"
+                                      textSize="text-[10px]"
+                                    />
+                                  ))}
+                                  {participantsList.length === 0 && (
+                                    <UserAvatar
+                                      name={user?.name || 'User'}
+                                      className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
+                                      fallbackBg="bg-[#543FE3] text-white font-bold"
+                                      textSize="text-[10px]"
+                                    />
+                                  )}
+                                  {participantsList.length > 3 && (
+                                    <div className="w-6 h-6 rounded-full bg-gray-200 dark:bg-gray-700 ring-2 ring-white dark:ring-[#242732] flex items-center justify-center text-[9px] font-bold text-gray-600 dark:text-gray-300">
+                                      +{participantsList.length - 3}
+                                    </div>
+                                  )}
+                                </div>
+                                {participantsList.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpandedRoomId((prev) => (prev === room.id ? null : room.id));
+                                    }}
+                                    className="text-[10px] font-bold text-[#543FE3] dark:text-[#A798FF] hover:underline cursor-pointer whitespace-nowrap"
+                                  >
+                                    {isExpanded ? 'Hide ▲' : 'Users ▼'}
+                                  </button>
                                 )}
-
-                                <span className="text-[#717382] dark:text-[#9193A1] font-medium">
-                                  • {room.participantCount ?? participantsList.length} user{(room.participantCount ?? participantsList.length) === 1 ? '' : 's'}
-                                </span>
                               </div>
                             </div>
 
-                            {/* Participant Avatars */}
-                            <div className="flex items-center -space-x-1.5 flex-shrink-0">
-                              {participantsList.slice(0, 3).map((p, pIdx) => (
-                                <UserAvatar
-                                  key={p.id || pIdx}
-                                  src={p.avatar}
-                                  name={p.name || 'User'}
-                                  title={p.name || 'Participant'}
-                                  className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
-                                  fallbackBg="bg-[#543FE3] text-white font-bold"
-                                  textSize="text-[10px]"
-                                />
-                              ))}
-                              {participantsList.length === 0 && (
-                                <UserAvatar
-                                  name={user?.name || 'User'}
-                                  className="w-6 h-6 rounded-full ring-2 ring-white dark:ring-[#242732]"
-                                  fallbackBg="bg-[#543FE3] text-white font-bold"
-                                  textSize="text-[10px]"
-                                />
-                              )}
-                              {participantsList.length > 3 && (
-                                <div className="w-6 h-6 rounded-full bg-gray-200 dark:bg-gray-700 ring-2 ring-white dark:ring-[#242732] flex items-center justify-center text-[9px] font-bold text-gray-600 dark:text-gray-300">
-                                  +{participantsList.length - 3}
-                                </div>
-                              )}
-                            </div>
+                            {isExpanded && participantsList.length > 0 && (
+                              <div className="pt-2 border-t border-dashed border-[#EAE5DE] dark:border-[#343846] flex flex-wrap gap-1.5">
+                                {participantsList.map((p, pIdx) => (
+                                  <span
+                                    key={p.id || pIdx}
+                                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-white dark:bg-[#1D1F26] border border-[#EAE5DE] dark:border-[#2D303A] text-[11px] font-semibold text-[#18191F] dark:text-[#E8EAEE]"
+                                  >
+                                    <UserAvatar
+                                      src={p.avatar}
+                                      name={p.name || 'User'}
+                                      className="w-4 h-4 rounded-full"
+                                      fallbackBg="bg-[#543FE3] text-white font-bold"
+                                      textSize="text-[8px]"
+                                    />
+                                    <span>{p.name || 'Collaborator'}</span>
+                                    {p.id === room.creatorId && (
+                                      <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400">
+                                        Host
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );

@@ -42,11 +42,15 @@ export const socketAuthMiddleware = async (
       if (user) {
         socket.data.user = user;
       } else if (payload.userId) {
+        const emailPrefix =
+          typeof payload.email === "string" && payload.email.includes("@")
+            ? payload.email.split("@")[0]
+            : undefined;
         socket.data.user = {
           id: payload.userId,
-          name: "Collaborator",
+          name: payload.name || emailPrefix || "",
           email: payload.email,
-          avatar: null,
+          avatar: payload.avatar || null,
         };
       }
     } catch {

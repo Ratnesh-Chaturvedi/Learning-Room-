@@ -1,13 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useRoom } from '../../context/RoomContext';
-
-const DESK_STATUS_PRESETS = [
-  { id: 'coding', label: '💻 Coding in IDE' },
-  { id: 'reading', label: '📖 Reading Docs' },
-  { id: 'solving', label: '🧩 Solving Problems' },
-  { id: 'focus', label: '🎧 Deep Focus - Muted' },
-];
+import { DESK_STATUS_PRESETS, getDeskStatusMeta } from '../../utils/deskStatus';
 
 const MENU_WIDTH = 224;
 const VIEWPORT_MARGIN = 12;
@@ -93,7 +87,10 @@ export default function DeskStatusMenu({ compact = false, embedded = false }) {
                 : 'bg-[var(--color-surface-secondary)]/70 text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
             }`}
           >
-            <span>{preset.label}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isSelected ? 'bg-white' : preset.dotClass}`} />
+              <span className="truncate">{preset.label}</span>
+            </span>
             {isSelected && <span className="text-[10px]">✓</span>}
           </button>
         );
@@ -114,7 +111,7 @@ export default function DeskStatusMenu({ compact = false, embedded = false }) {
 
       {embedded && (
         <p className="text-[11px] text-[var(--color-text-secondary)] px-1 pt-2 leading-relaxed">
-          Visible to peers when hovering your avatar in the room header and Members roster.
+          Peers see your color-coded status sign on screen and your full status inside the Members panel.
         </p>
       )}
     </div>
@@ -123,6 +120,8 @@ export default function DeskStatusMenu({ compact = false, embedded = false }) {
   if (embedded) {
     return <div className="p-3.5">{statusListContent}</div>;
   }
+
+  const activeMeta = getDeskStatusMeta(deskStatus);
 
   return (
     <div className="relative shrink-0">
@@ -139,16 +138,19 @@ export default function DeskStatusMenu({ compact = false, embedded = false }) {
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         className={`flex items-center gap-1 rounded-full border text-[11px] font-semibold transition-all cursor-pointer select-none ${
-          deskStatus
-            ? 'bg-[var(--color-brand-soft)] border-[var(--color-brand)]/35 text-[var(--color-brand)] px-2 py-1'
+          activeMeta
+            ? `${activeMeta.pillClass} px-2 py-1`
             : 'bg-[var(--color-surface-secondary)] border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] px-2 py-1'
         }`}
         title={deskStatus ? `Desk Status: ${deskStatus} (Click to change)` : 'Set your Desk Status'}
       >
+        {activeMeta ? (
+          <span className={`w-2 h-2 rounded-full ${activeMeta.dotClass}`} />
+        ) : null}
         <span>{activeEmoji}</span>
         {!compact && (
           <span className="hidden xl:inline max-w-[115px] truncate">
-            {deskStatus ? deskStatus.replace(/^\S+\s*/, '') : 'Status'}
+            {activeMeta ? activeMeta.shortLabel : 'Status'}
           </span>
         )}
       </button>

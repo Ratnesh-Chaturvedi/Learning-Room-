@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useRoom } from '../../context/RoomContext';
 import DeskStatusMenu from './DeskStatusMenu';
 import UserAvatar from '../common/UserAvatar';
+import { getDeskStatusMeta } from '../../utils/deskStatus';
 import { MembersIcon, HandRaiseIcon, ScreenShareIcon, MicIcon } from '../common/Icons';
 
 // Room participants roster and host moderation modal
@@ -11,6 +12,7 @@ export default function ParticipantsModal() {
     setIsMembersOpen,
     peers = [],
     currentUser,
+    roomDetails,
     isHost,
     handleKickPeer,
     handleMutePeer,
@@ -29,6 +31,15 @@ export default function ParticipantsModal() {
   if (!isMembersOpen) return null;
 
   const totalMembers = peers.length + 1;
+  const activeUserIds = new Set([currentUser?.id, ...peers.map((p) => p.userId)].filter(Boolean));
+  const historicalJoinedUsers = Array.isArray(roomDetails?.participants)
+    ? roomDetails.participants.filter(
+        (p) =>
+          p?.id &&
+          !activeUserIds.has(p.id) &&
+          (p.name || 'Collaborator').toLowerCase().includes(searchQuery.toLowerCase())
+      )
+    : [];
 
   // Filter peers by search query
   const filteredPeers = peers.filter((p) =>
@@ -152,11 +163,19 @@ export default function ParticipantsModal() {
                     </>
                   )}
                 </div>
-                {deskStatus && (
-                  <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-                    {deskStatus}
-                  </div>
-                )}
+                {deskStatus && (() => {
+                  const meta = getDeskStatusMeta(deskStatus);
+                  return (
+                    <div
+                      className={`mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        meta?.pillClass || 'bg-[var(--color-brand-soft)] text-[var(--color-brand)]'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${meta?.dotClass || 'bg-amber-400'}`} />
+                      <span>{deskStatus}</span>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -213,11 +232,19 @@ export default function ParticipantsModal() {
                       </>
                     )}
                   </div>
-                  {peer.deskStatus && (
-                    <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                      {peer.deskStatus}
-                    </div>
-                  )}
+                  {peer.deskStatus && (() => {
+                    const meta = getDeskStatusMeta(peer.deskStatus);
+                    return (
+                      <div
+                        className={`mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          meta?.pillClass || 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${meta?.dotClass || 'bg-amber-400'}`} />
+                        <span>{peer.deskStatus}</span>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -267,7 +294,7 @@ export default function ParticipantsModal() {
           ))}
 
           {/* Empty State */}
-          {filteredPeers.length === 0 && peers.length === 0 && (
+          {filteredPeers.length === 0 && peers.length === 0 && historicalJoinedUsers.length === 0 && (
             <div className="py-6 px-4 text-center space-y-2">
               <div className="w-10 h-10 rounded-full bg-[var(--color-surface-secondary)] text-[var(--color-text-secondary)] flex items-center justify-center mx-auto">
                 <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -281,6 +308,46 @@ export default function ParticipantsModal() {
               <p className="text-[11px] text-[var(--color-text-secondary)] max-w-xs mx-auto">
                 Share the invite link with colleagues or friends to collaborate together in real-time.
               </p>
+            </div>
+          )}
+
+          {/* Previously Joined Users in This Room (still visible while room is active) */}
+          {historicalJoinedUsers.length > 0 && (
+            <div className="pt-2 mt-1">
+              <div className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-secondary)]">
+                Joined Room History ({historicalJoinedUsers.length})
+              </div>
+              <div className="space-y-1">
+                {historicalJoinedUsers.map((member) => (
+                  <div
+                    key={member.id}
+                    className="px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 opacity-85"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserAvatar
+                        src={member.avatar}
+                        name={member.name || 'Collaborator'}
+                        className="w-8 h-8 rounded-full ring-1 ring-[var(--color-border)] shrink-0"
+                        fallbackBg="bg-gray-500 text-white font-bold"
+                        textSize="text-[11px]"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                          {member.name || 'Collaborator'}
+                        </div>
+                        <div className="text-[10px] text-[var(--color-text-secondary)]">
+                          Joined • Currently away
+                        </div>
+                      </div>
+                    </div>
+                    {member.id === roomDetails?.creatorId && (
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                        Host
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

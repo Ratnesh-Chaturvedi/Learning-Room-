@@ -21,9 +21,25 @@ const scheduleRangeError = {
   path: ["scheduledEndTime"],
 };
 
+const thumbnailSchema = z
+  .string()
+  .trim()
+  .max(7_000_000, "Thumbnail image is too large (max ~5MB)")
+  .refine(
+    (val) =>
+      val === "" ||
+      val.startsWith("https://") ||
+      val.startsWith("http://") ||
+      val.startsWith("data:image/"),
+    { message: "Thumbnail must be a valid image URL or uploaded image data" }
+  )
+  .optional()
+  .nullable();
+
 const baseRoomFields = {
   roomCode: z.string().trim().optional(),
   description: z.string().trim().max(500, "Description must be under 500 characters").optional(),
+  thumbnail: thumbnailSchema,
   category: z.nativeEnum(RoomCategory).default(RoomCategory.MEETING),
   customCategory: z.string().trim().max(50, "Custom category must be under 50 characters").optional(),
   isPrivate: z.boolean().default(false),
@@ -62,6 +78,7 @@ export const updateRoomSchema = z
   .object({
     title: z.string().trim().min(1).max(100).optional(),
     description: z.string().trim().max(500).optional(),
+    thumbnail: thumbnailSchema,
     category: z.nativeEnum(RoomCategory).optional(),
     customCategory: z.string().trim().max(50).optional(),
     isPrivate: z.boolean().optional(),

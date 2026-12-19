@@ -31,6 +31,9 @@ export interface PeerUser {
   isVideoOff: boolean;
   isHandRaised: boolean;
   isScreenSharing?: boolean;
+  screenStreamId?: string | null;
+  screenTrackId?: string | null;
+  screenMid?: string | null;
   deskStatus?: string;
   joinedAt: string;
 }
@@ -43,6 +46,7 @@ export interface WaitingPeer {
   userId: string;
   name: string;
   avatar?: string;
+  deskStatus?: string;
   requestedAt: string;
   isRejoin?: boolean;
 }
@@ -73,11 +77,17 @@ export interface KnockDecisionPayload {
 export interface WebRtcOfferPayload {
   targetSocketId: string;
   sdp: RTCSessionDescriptionData;
+  screenStreamId?: string | null;
+  screenTrackId?: string | null;
+  screenMid?: string | null;
 }
 
 export interface WebRtcAnswerPayload {
   targetSocketId: string;
   sdp: RTCSessionDescriptionData;
+  screenStreamId?: string | null;
+  screenTrackId?: string | null;
+  screenMid?: string | null;
 }
 
 export interface WebRtcIceCandidatePayload {
@@ -93,6 +103,10 @@ export interface ToggleMediaPayload {
   isMuted?: boolean;
   isVideoOff?: boolean;
   isHandRaised?: boolean;
+  isScreenSharing?: boolean;
+  streamId?: string | null;
+  trackId?: string | null;
+  screenMid?: string | null;
 }
 
 /**

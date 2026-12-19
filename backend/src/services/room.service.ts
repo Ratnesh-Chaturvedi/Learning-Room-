@@ -1,6 +1,7 @@
 import prisma from "../config/db.ts";
 import { ApiError } from "../utils/apiError.ts";
 import { generateRoomCode, generateInviteToken } from "../utils/code.utils.ts";
+import { CloudinaryService } from "./cloudinary.service.ts";
 import { RoomStatus, RoomCategory, type Tool, type Prisma } from "@prisma/client";
 import {
   broadcastRoomTerminated,
@@ -125,12 +126,39 @@ export class RoomService {
     return room;
   }
 
+  // Upload custom room thumbnail to Cloudinary when provided as data URI; fall back cleanly if unavailable
+  private static async resolveThumbnail(thumbnail?: string | null): Promise<string | null | undefined> {
+    if (thumbnail === undefined) return undefined;
+    if (thumbnail === null) return null;
+    const clean = thumbnail.trim();
+    if (!clean) return null;
+    if (!clean.startsWith("data:image/")) return clean;
+
+    try {
+      const uploadResult = await CloudinaryService.uploadImage(clean, {
+        folder: "learning_room/thumbnails",
+        transformation: [
+          { width: 1280, height: 720, crop: "limit" },
+          { quality: "auto", fetch_format: "auto" },
+        ],
+      });
+      return uploadResult.url;
+    } catch (cloudErr: unknown) {
+      console.warn(
+        "[Thumbnail Upload] Cloudinary unavailable, persisting data URI directly:",
+        cloudErr instanceof Error ? cloudErr.message : cloudErr
+      );
+      return clean;
+    }
+  }
+
   // Create active or scheduled room record
   private static async createRoomRecord(params: {
     userId: string;
     roomCode?: string;
     title: string;
     description?: string;
+    thumbnail?: string | null;
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
@@ -142,12 +170,14 @@ export class RoomService {
     const roomCode = await this.generateUniqueRoomCode(params.roomCode);
     const { category, customCategory } = this.resolveCategory(params.category, params.customCategory);
     const isPrivate = Boolean(params.isPrivate);
+    const resolvedThumbnail = await this.resolveThumbnail(params.thumbnail);
 
     const room = await prisma.room.create({
       data: {
         roomCode,
         title: params.title || "Untitled Room",
         description: params.description,
+        ...(resolvedThumbnail !== undefined ? { thumbnail: resolvedThumbnail } : {}),
         category,
         customCategory,
         isPrivate,
@@ -172,6 +202,7 @@ export class RoomService {
     roomCode?: string;
     title: string;
     description?: string;
+    thumbnail?: string | null;
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
@@ -187,6 +218,7 @@ export class RoomService {
     roomCode?: string;
     title: string;
     description?: string;
+    thumbnail?: string | null;
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
@@ -214,11 +246,9 @@ export class RoomService {
 
     const where: Prisma.RoomWhereInput = {};
 
-    // Privacy filter
+    // Privacy filter: include both public and private rooms in Explore unless explicitly filtered
     if (params.isPrivate !== undefined) {
       where.isPrivate = params.isPrivate;
-    } else {
-      where.isPrivate = false;
     }
 
     // Category filter
@@ -282,7 +312,14 @@ export class RoomService {
       page,
       limit,
       totalPages: Math.ceil(total / limit) || 1,
-      rooms: rooms.map((r) => this.enrichRoomWithCounts(r)),
+      // Never expose private invite bypass tokens in the shared Explore listing
+      rooms: rooms.map((r) => {
+        const enriched = this.enrichRoomWithCounts(r);
+        if (enriched.isPrivate) {
+          return { ...enriched, inviteToken: null };
+        }
+        return enriched;
+      }),
     };
   }
 
@@ -524,6 +561,7 @@ export class RoomService {
     updates: {
       title?: string;
       description?: string;
+      thumbnail?: string | null;
       category?: RoomCategory;
       customCategory?: string;
       isPrivate?: boolean;
@@ -542,9 +580,11 @@ export class RoomService {
       throw new ApiError(400, "Cannot modify a room that has already ended.");
     }
 
+    const resolvedThumbnail = await this.resolveThumbnail(updates.thumbnail);
     const data: Prisma.RoomUpdateInput = {
       ...(updates.title !== undefined && { title: updates.title }),
       ...(updates.description !== undefined && { description: updates.description }),
+      ...(resolvedThumbnail !== undefined && { thumbnail: resolvedThumbnail }),
       ...(updates.scheduledAt !== undefined && { scheduledAt: updates.scheduledAt }),
       ...(updates.scheduledEndTime !== undefined && { scheduledEndTime: updates.scheduledEndTime }),
       ...(updates.tools !== undefined && { tools: updates.tools }),

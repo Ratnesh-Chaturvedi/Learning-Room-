@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { roomApi } from '../../api/room.api';
+import { studySunset } from '../../assets';
+
+const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
 
 const CATEGORIES = [
   { value: 'MEETING', label: 'General Meeting' },
@@ -26,6 +29,9 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
   const [isScheduled, setIsScheduled] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
   const [scheduledEndTime, setScheduledEndTime] = useState('');
+  const [thumbnailData, setThumbnailData] = useState('');
+  const [thumbnailName, setThumbnailName] = useState('');
+  const thumbnailInputRef = useRef(null);
 
   // Join Mode state
   const [roomCodeInput, setRoomCodeInput] = useState(initialCode || '');
@@ -37,6 +43,37 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   if (!isOpen) return null;
+
+  const handleThumbnailChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('Please select a valid image file (JPG, PNG, WEBP, GIF).');
+      return;
+    }
+    if (file.size > MAX_THUMBNAIL_BYTES) {
+      setErrorMessage('Thumbnail image must be smaller than 5MB.');
+      return;
+    }
+    setErrorMessage('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setThumbnailData(reader.result);
+        setThumbnailName(file.name);
+      }
+    };
+    reader.onerror = () => setErrorMessage('Failed to read the selected thumbnail image.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleClearThumbnail = () => {
+    setThumbnailData('');
+    setThumbnailName('');
+    if (thumbnailInputRef.current) {
+      thumbnailInputRef.current.value = '';
+    }
+  };
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
@@ -58,6 +95,7 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
         roomCode: generatedCode,
         title: title.trim(),
         description: description.trim() || undefined,
+        thumbnail: thumbnailData || undefined,
         category,
         customCategory: category === 'CUSTOM' ? customCategory.trim() : undefined,
         isPrivate,
@@ -273,6 +311,56 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
                   required
                   className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-secondary)] px-3.5 py-2.5 text-base sm:text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-brand)] focus:ring-2 focus:ring-[var(--color-brand)]/20 transition-all"
                 />
+              </div>
+
+              {/* Room Thumbnail Upload (YouTube-style 16:9 cover, defaults to built-in cover) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                    Room Thumbnail <span className="text-[10px] text-gray-400 font-normal">(Optional • 16:9)</span>
+                  </label>
+                  {thumbnailData && (
+                    <button
+                      type="button"
+                      onClick={handleClearThumbnail}
+                      className="text-[11px] font-semibold text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Use Default
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative aspect-video w-full rounded-2xl overflow-hidden border border-[var(--color-border)] bg-[var(--color-surface-secondary)] group">
+                  <img
+                    src={thumbnailData || studySunset}
+                    alt="Room thumbnail preview"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-black/35 group-hover:bg-black/45 transition-colors flex flex-col items-center justify-center gap-1.5 p-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => thumbnailInputRef.current?.click()}
+                      className="px-3.5 py-1.5 rounded-full bg-white/95 hover:bg-white text-[#18191F] text-xs font-bold shadow-md transition-all cursor-pointer flex items-center gap-1.5"
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                      <span>{thumbnailData ? 'Change Thumbnail' : 'Upload Thumbnail'}</span>
+                    </button>
+                    <span className="text-[10px] font-medium text-white/90 drop-shadow-xs truncate max-w-[90%]">
+                      {thumbnailName || 'Default thumbnail will be used if not uploaded (max 5MB)'}
+                    </span>
+                  </div>
+                  <input
+                    ref={thumbnailInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={handleThumbnailChange}
+                    className="hidden"
+                  />
+                </div>
               </div>
 
               {/* Description */}

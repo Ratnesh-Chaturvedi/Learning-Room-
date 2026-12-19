@@ -69,11 +69,14 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
   const room = useRoom() || {};
   const roomTimer = room.roomTimer || DEFAULT_ROOM_TIMER;
   const serverOffsetMs = room.timerServerOffsetMs || 0;
+  const isSocketConnected = room.isSocketConnected ?? true;
   const { handleStartTimer, handlePauseTimer, handleResumeTimer, handleResetTimer } = room;
 
   const { nowMs, remainingSec, formattedTime } = useRoomCountdown(roomTimer, serverOffsetMs);
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [checkInMode, setCheckInMode] = useState('focus');
+  const [customMinutes, setCustomMinutes] = useState('');
+  const [customError, setCustomError] = useState('');
 
   const armedEndsAtRef = useRef(null);
   const triggeredEndsAtRef = useRef(null);
@@ -255,12 +258,18 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
       </div>
 
       {/* Main Action Buttons */}
+      {!isSocketConnected && (
+        <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 text-center py-1">
+          Reconnecting to live room sync...
+        </p>
+      )}
       <div className="flex items-center gap-2 pt-2">
         {isActivelyCounting ? (
           <button
             type="button"
+            disabled={!isSocketConnected}
             onClick={() => handlePauseTimer?.()}
-            className="flex-1 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
+            className="flex-1 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
           >
             <span>⏸</span>
             <span>Pause</span>
@@ -268,8 +277,9 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
         ) : isPaused ? (
           <button
             type="button"
+            disabled={!isSocketConnected}
             onClick={() => handleResumeTimer?.()}
-            className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
+            className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
           >
             <span>▶</span>
             <span>Resume</span>
@@ -277,8 +287,9 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
         ) : (
           <button
             type="button"
+            disabled={!isSocketConnected}
             onClick={() => handleStartTimer?.(durationMinutes, roomTimer.mode || 'focus')}
-            className="flex-1 py-1.5 rounded-xl bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
+            className="flex-1 py-1.5 rounded-xl bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] disabled:opacity-50 text-white font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer"
           >
             <span>▶</span>
             <span>{isCompleted ? 'Restart' : 'Start'}</span>
@@ -287,8 +298,9 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
 
         <button
           type="button"
+          disabled={!isSocketConnected}
           onClick={() => handleResetTimer?.(durationMinutes, roomTimer.mode || 'focus')}
-          className="px-2.5 py-1.5 rounded-xl border border-[var(--color-border)] text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] transition-all cursor-pointer"
+          className="px-2.5 py-1.5 rounded-xl border border-[var(--color-border)] text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 transition-all cursor-pointer"
           title="Reset Timer"
           aria-label="Reset Timer"
         >
@@ -297,34 +309,105 @@ export default function RoomPomodoro({ embedded = false, monitorOnly = false }) 
       </div>
 
       {/* Presets & Mode Switcher */}
-      <div className="mt-3 pt-2.5 border-t border-[var(--color-border)]">
-        <span className="text-[10px] uppercase font-bold text-[var(--color-text-secondary)] block mb-1.5">
-          Quick Presets
-        </span>
-        <div className="grid grid-cols-2 gap-1.5">
-          {TIMER_PRESETS.map((preset) => {
-            const isSelected =
-              (preset.mode === 'focus' ? isFocus : !isFocus) &&
-              durationMinutes === preset.duration;
-            const activeColors =
-              preset.mode === 'focus'
-                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30'
-                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/30';
-            return (
-              <button
-                key={`${preset.mode}-${preset.duration}`}
-                type="button"
-                onClick={() => handleStartTimer?.(preset.duration, preset.mode)}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-                  isSelected
-                    ? activeColors
-                    : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
+      <div className="mt-3 pt-2.5 border-t border-[var(--color-border)] space-y-2.5">
+        <div>
+          <span className="text-[10px] uppercase font-bold text-[var(--color-text-secondary)] block mb-1.5">
+            Quick Presets
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {TIMER_PRESETS.map((preset) => {
+              const isSelected =
+                (preset.mode === 'focus' ? isFocus : !isFocus) &&
+                durationMinutes === preset.duration;
+              const activeColors =
+                preset.mode === 'focus'
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30'
+                  : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/30';
+              return (
+                <button
+                  key={`${preset.mode}-${preset.duration}`}
+                  type="button"
+                  disabled={!isSocketConnected}
+                  onClick={() => {
+                    setCustomError('');
+                    handleStartTimer?.(preset.duration, preset.mode);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+                    isSelected
+                      ? activeColors
+                      : 'bg-[var(--color-surface-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Custom Time Input (1–180 min) */}
+        <div className="pt-2 border-t border-dashed border-[var(--color-border)]">
+          <span className="text-[10px] uppercase font-bold text-[var(--color-text-secondary)] block mb-1.5">
+            Custom Time (minutes)
+          </span>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const mins = Number(customMinutes);
+              if (!customMinutes.trim() || !Number.isFinite(mins) || mins < 1 || mins > 180) {
+                setCustomError('Enter 1 to 180 minutes.');
+                return;
+              }
+              setCustomError('');
+              handleStartTimer?.(Math.round(mins), 'focus');
+              setCustomMinutes('');
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="number"
+              min="1"
+              max="180"
+              step="1"
+              value={customMinutes}
+              onChange={(e) => {
+                setCustomMinutes(e.target.value);
+                if (customError) setCustomError('');
+              }}
+              disabled={!isSocketConnected}
+              placeholder="e.g. 45"
+              className="w-20 min-w-0 flex-1 bg-[var(--color-surface-secondary)] border border-[var(--color-border)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-brand)] disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!isSocketConnected}
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] disabled:opacity-50 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+              title="Start custom Focus timer"
+            >
+              🔥 Focus
+            </button>
+            <button
+              type="button"
+              disabled={!isSocketConnected}
+              onClick={() => {
+                const mins = Number(customMinutes);
+                if (!customMinutes.trim() || !Number.isFinite(mins) || mins < 1 || mins > 180) {
+                  setCustomError('Enter 1 to 180 minutes.');
+                  return;
+                }
+                setCustomError('');
+                handleStartTimer?.(Math.round(mins), 'break');
+                setCustomMinutes('');
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+              title="Start custom Break timer"
+            >
+              ☕ Break
+            </button>
+          </form>
+          {customError && (
+            <p className="text-[10px] text-rose-500 font-semibold mt-1">{customError}</p>
+          )}
         </div>
       </div>
     </div>

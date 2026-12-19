@@ -20,12 +20,17 @@ export const isOriginAllowed = (requestOrigin: string | undefined): boolean => {
     "http://localhost:5173",
   ].filter(Boolean);
 
-  if (
-    allowedOrigins.includes(requestOrigin) ||
-    requestOrigin.includes("localhost") ||
-    requestOrigin.includes("127.0.0.1")
-  ) {
+  if (allowedOrigins.includes(requestOrigin)) {
     return true;
+  }
+
+  try {
+    const { hostname } = new URL(requestOrigin);
+    if (hostname === "localhost" || hostname === "127.0.0.1") {
+      return true;
+    }
+  } catch {
+    return false;
   }
 
   // Allow non-production environments for flexible local networking

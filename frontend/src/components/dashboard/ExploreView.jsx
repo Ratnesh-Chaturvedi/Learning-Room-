@@ -4,6 +4,7 @@ import {
   aboutUsCollab,
   exploreRocket,
   burstLines,
+  studySunset,
 } from '../../assets';
 
 const CATEGORIES = [
@@ -217,53 +218,103 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
         ) : rooms.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {rooms.map((room) => {
-              const totalJoined = room.participantCount ?? room.participants?.length ?? 1;
-              const liveCount = room.liveParticipantsCount ?? 0;
+              const participantsList = Array.isArray(room.participants) ? room.participants : [];
+              const totalJoined = room.participantCount ?? participantsList.length;
+              const liveCount = room.status === 'ENDED' ? 0 : room.liveParticipantsCount ?? 0;
+              const isEnded = room.status === 'ENDED';
+              const isScheduled = room.status === 'SCHEDULED';
               return (
                 <div
                   key={room.id}
-                  className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md hover:border-[#543FE3]/50 transition-all"
+                  className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden flex flex-col justify-between shadow-2xs hover:shadow-md hover:border-[#543FE3]/50 transition-all group"
                 >
-                  <div className="space-y-2">
-                    {/* Header tags: Category & Privacy */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EAE5FC] dark:bg-[#342D59] text-[#543FE3] dark:text-[#B6A8FF] uppercase">
-                        {room.category === 'CUSTOM' ? room.customCategory || 'Custom' : room.category}
+                  {/* YouTube-style 16:9 Room Thumbnail */}
+                  <div
+                    onClick={() => !isEnded && onOpenRoom(room.roomCode || room.id)}
+                    className={`relative aspect-video w-full bg-[#1C1E25] overflow-hidden ${
+                      isEnded ? '' : 'cursor-pointer'
+                    }`}
+                  >
+                    <img
+                      src={room.thumbnail || studySunset}
+                      alt={room.title}
+                      onError={(e) => {
+                        if (e.currentTarget.src !== studySunset) {
+                          e.currentTarget.src = studySunset;
+                        }
+                      }}
+                      className={`w-full h-full object-cover transition-transform duration-300 ${
+                        isEnded ? 'opacity-70 grayscale-[35%]' : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/55 to-transparent">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold text-white backdrop-blur-xs ${
+                        isEnded
+                          ? 'bg-gray-700/90'
+                          : isScheduled
+                          ? 'bg-blue-600/85'
+                          : 'bg-emerald-600/90'
+                      }`}>
+                        {!isEnded && !isScheduled && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />}
+                        {isEnded ? 'ENDED' : isScheduled ? 'SCHEDULED' : 'LIVE'}
                       </span>
-                      <span className="text-[11px] text-[var(--color-text-secondary)] font-mono">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/65 text-white backdrop-blur-xs">
                         {room.isPrivate ? '🔒 Private' : '🌐 Public'}
                       </span>
                     </div>
-
-                    {/* Room Title */}
-                    <h3 className="font-heading font-bold text-base text-[var(--color-text-primary)] line-clamp-1">
-                      {room.title}
-                    </h3>
-
-                    {/* Description */}
-                    <p className="text-xs text-[var(--color-text-secondary)] line-clamp-2">
-                      {room.description || 'No description provided for this session.'}
-                    </p>
+                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-semibold backdrop-blur-xs">
+                      {isEnded
+                        ? `${totalJoined} joined`
+                        : liveCount > 0
+                        ? `${liveCount} online • ${totalJoined} joined`
+                        : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
+                    </span>
                   </div>
 
-                  {/* Footer Info & Join Button */}
-                  <div className="pt-2 border-t border-[var(--color-border)]/60 flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span>
-                        {liveCount > 0
-                          ? `${liveCount} online • ${totalJoined} joined`
-                          : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
-                      </span>
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EAE5FC] dark:bg-[#342D59] text-[#543FE3] dark:text-[#B6A8FF] uppercase">
+                          {room.category === 'CUSTOM' ? room.customCategory || 'Custom' : room.category}
+                        </span>
+                        {room.roomCode && (
+                          <span className="text-[10px] font-mono font-semibold text-[var(--color-text-secondary)]">
+                            #{room.roomCode}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Room Title */}
+                      <h3 className="font-heading font-bold text-sm sm:text-base text-[var(--color-text-primary)] line-clamp-1">
+                        {room.title}
+                      </h3>
+
+                      {/* Description */}
+                      <p className="text-xs text-[var(--color-text-secondary)] line-clamp-2">
+                        {room.description || 'No description provided for this session.'}
+                      </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenRoom(room.roomCode || room.id)}
-                      className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-medium text-xs px-4 py-1.5 rounded-full transition-all cursor-pointer shadow-2xs"
-                    >
-                      Join Room →
-                    </button>
+                    {/* Footer Info & Join Button */}
+                    <div className="pt-2.5 border-t border-[var(--color-border)]/60 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--color-text-secondary)] truncate">
+                        {room.creator?.name ? `By ${room.creator.name}` : 'Community Room'}
+                      </span>
+
+                      {isEnded ? (
+                        <span className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 shrink-0">
+                          Ended
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRoom(room.roomCode || room.id)}
+                          className="bg-[#543FE3] hover:bg-[#4330C8] active:scale-95 text-white font-medium text-xs px-3.5 py-1.5 rounded-full transition-all cursor-pointer shadow-2xs shrink-0"
+                        >
+                          {room.isPrivate ? 'Request Join →' : 'Join Room →'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
