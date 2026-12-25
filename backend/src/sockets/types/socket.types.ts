@@ -11,6 +11,7 @@ export interface RoomMeta {
   id: string;
   roomCode?: string;
   isPrivate: boolean;
+  maxParticipants?: number;
   creatorId?: string | null;
   inviteToken?: string | null;
   status?: "ACTIVE" | "SCHEDULED" | "ENDED";
@@ -207,6 +208,9 @@ export interface DoubtItem {
     avatar?: string;
   };
   createdAt: string;
+  upvoterIds: string[];
+  upvoteCount: number;
+  solutionNote?: string | null;
   resolvedAt?: string | null;
   resolvedBy?: {
     id: string;
@@ -219,14 +223,63 @@ export interface AddDoubtPayload {
   text: string;
 }
 
+export interface UpvoteDoubtPayload {
+  roomId: string;
+  doubtId: string;
+}
+
 export interface ResolveDoubtPayload {
   roomId: string;
   doubtId: string;
+  solutionNote?: string;
 }
 
 export interface DeleteDoubtPayload {
   roomId: string;
   doubtId: string;
+}
+
+/**
+ * Tool 3: Pinned Links / Session Resources & Shared Code Scratchpad
+ */
+export interface PinnedResource {
+  id: string;
+  roomId: string;
+  url: string;
+  label: string;
+  addedBy: {
+    id: string;
+    name: string;
+  };
+  createdAt: string;
+}
+
+export interface AddResourcePayload {
+  roomId: string;
+  url: string;
+  label?: string;
+}
+
+export interface DeleteResourcePayload {
+  roomId: string;
+  resourceId: string;
+}
+
+export interface ScratchpadState {
+  roomId: string;
+  language: string;
+  content: string;
+  updatedBy?: {
+    id: string;
+    name: string;
+  } | null;
+  updatedAt: string;
+}
+
+export interface UpdateScratchpadPayload {
+  roomId: string;
+  language?: string;
+  content?: string;
 }
 
 /**

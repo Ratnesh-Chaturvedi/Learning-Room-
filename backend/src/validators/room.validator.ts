@@ -43,6 +43,12 @@ const baseRoomFields = {
   category: z.nativeEnum(RoomCategory).default(RoomCategory.MEETING),
   customCategory: z.string().trim().max(50, "Custom category must be under 50 characters").optional(),
   isPrivate: z.boolean().default(false),
+  maxParticipants: z.coerce
+    .number()
+    .int("Room capacity must be a whole number")
+    .min(2, "Room capacity must be at least 2")
+    .max(50, "Room capacity cannot exceed 50")
+    .default(10),
   scheduledEndTime: z.coerce.date().optional(),
   tools: z.array(z.nativeEnum(Tool)).default([]),
 };
@@ -82,6 +88,7 @@ export const updateRoomSchema = z
     category: z.nativeEnum(RoomCategory).optional(),
     customCategory: z.string().trim().max(50).optional(),
     isPrivate: z.boolean().optional(),
+    maxParticipants: z.coerce.number().int().min(2).max(50).optional(),
     scheduledAt: z.coerce.date().optional(),
     scheduledEndTime: z.coerce.date().optional(),
     tools: z.array(z.nativeEnum(Tool)).optional(),

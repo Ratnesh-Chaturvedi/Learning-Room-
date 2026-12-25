@@ -12,7 +12,7 @@ import UserAvatar from '../components/common/UserAvatar';
 import { useRoomCountdown } from '../hooks/useRoomCountdown';
 import { RoomProvider, useRoom } from '../context/RoomContext';
 
-function LiveTimerOverlayPill({ roomTimer, serverOffsetMs = 0, onOpen }) {
+function LiveTimerOverlayPill({ roomTimer, serverOffsetMs = 0, isHidden = false, onOpen, onHide }) {
   const { remainingSec, formattedTime } = useRoomCountdown(roomTimer, serverOffsetMs);
   const pillRef = React.useRef(null);
   const dragStateRef = React.useRef(null);
@@ -101,29 +101,22 @@ function LiveTimerOverlayPill({ roomTimer, serverOffsetMs = 0, onOpen }) {
     roomTimer?.endsAt === null &&
     remainingSec > 0 &&
     (remainingSec < fullDurationSec || Boolean(roomTimer?.startedBy));
-  if (!roomTimer?.isRunning && !isPaused) return null;
+  if ((!roomTimer?.isRunning && !isPaused) || isHidden) return null;
 
   const isBreak = roomTimer.mode === 'break';
   return (
-    <button
+    <div
       ref={pillRef}
-      type="button"
+      role="group"
+      aria-label="Floating Pomodoro Timer"
       data-tools-toggle="true"
       onPointerDown={handlePointerDown}
-      onClick={(e) => {
-        if (didDragRef.current) {
-          e.preventDefault();
-          didDragRef.current = false;
-          return;
-        }
-        onOpen?.();
-      }}
       style={
         pos
           ? { left: `${pos.x}px`, top: `${pos.y}px` }
           : undefined
       }
-      className={`absolute z-30 flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-full text-white text-xs font-bold shadow-lg backdrop-blur-md touch-none select-none ${
+      className={`absolute z-30 flex items-center gap-1 sm:gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-white text-xs font-bold shadow-lg backdrop-blur-md touch-none select-none ${
         pos ? '' : 'top-3 sm:top-4 left-1/2 -translate-x-1/2'
       } ${dragging ? 'cursor-grabbing scale-[1.03]' : 'cursor-grab transition-colors'} ${
         isPaused
@@ -132,17 +125,43 @@ function LiveTimerOverlayPill({ roomTimer, serverOffsetMs = 0, onOpen }) {
           ? 'bg-emerald-600/95 hover:bg-emerald-700'
           : 'bg-[#543FE3]/95 hover:bg-[#4330C8]'
       }`}
-      title="Drag to move anywhere • Click to open Pomodoro timer"
+      title="Drag to move anywhere • Click timer to open"
     >
-      <span className="opacity-70 text-[11px] font-mono leading-none" aria-hidden="true">
-        ⠿
-      </span>
-      <span>{isPaused ? '⏸' : isBreak ? '☕' : '🔥'}</span>
-      <span className="font-mono tabular-nums tracking-tight">{formattedTime}</span>
-      <span className="text-[10px] uppercase tracking-wider opacity-85">
-        {isPaused ? 'Paused' : isBreak ? 'Break' : 'Focus'}
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          if (didDragRef.current) {
+            e.preventDefault();
+            didDragRef.current = false;
+            return;
+          }
+          onOpen?.();
+        }}
+        className="flex items-center gap-1.5 sm:gap-2 cursor-inherit"
+      >
+        <span className="opacity-70 text-[11px] font-mono leading-none" aria-hidden="true">
+          ⠿
+        </span>
+        <span>{isPaused ? '⏸' : isBreak ? '☕' : '🔥'}</span>
+        <span className="font-mono tabular-nums tracking-tight">{formattedTime}</span>
+        <span className="text-[10px] uppercase tracking-wider opacity-85">
+          {isPaused ? 'Paused' : isBreak ? 'Break' : 'Focus'}
+        </span>
+      </button>
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onHide?.();
+        }}
+        className="ml-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[11px] leading-none bg-white/15 hover:bg-white/30 transition-colors cursor-pointer shrink-0"
+        title="Hide timer from canvas"
+        aria-label="Hide timer from canvas"
+      >
+        ✕
+      </button>
+    </div>
   );
 }
 
@@ -442,6 +461,9 @@ function RoomView() {
     roomTheme,
     isRoomNotFound,
     notFoundMessage,
+    isRoomFull,
+    roomFullInfo,
+    handleRetryJoin,
     isRoomTerminated,
     terminationInfo,
     isRoomScheduled,
@@ -452,6 +474,13 @@ function RoomView() {
   } = useRoom();
 
   const isDoubtBoardOpen = Boolean(isToolsOpen && activeToolsTab === 'doubts');
+  const [hiddenTimerKey, setHiddenTimerKey] = React.useState(null);
+  const timerOverlayKey = roomTimer?.endsAt
+    ? `${roomTimer.mode}:${roomTimer.endsAt}`
+    : roomTimer?.startedBy
+    ? `${roomTimer.mode}:paused:${roomTimer.remainingSeconds ?? ''}`
+    : null;
+  const isTimerOverlayHidden = Boolean(timerOverlayKey && hiddenTimerKey === timerOverlayKey);
 
   // ROOM NOT FOUND OVERLAY (When room code does not exist)
   if (isRoomNotFound) {
@@ -486,6 +515,53 @@ function RoomView() {
               Return to Dashboard
             </button>
           </div>
+      </RoomStatusCard>
+    );
+  }
+
+  // ROOM FULL OVERLAY (Atomic capacity limit reached on public room)
+  if (isRoomFull) {
+    const cap = roomFullInfo?.maxParticipants ?? 10;
+    const count = roomFullInfo?.currentCount ?? cap;
+    return (
+      <RoomStatusCard glowClass="bg-amber-500/10">
+        <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto shadow-inner">
+          <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <line x1="17" y1="8" x2="22" y2="13" />
+            <line x1="22" y1="8" x2="17" y2="13" />
+          </svg>
+        </div>
+
+        <div className="space-y-2">
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+            Room Full • {count}/{cap}
+          </span>
+          <h2 className="font-heading font-extrabold text-xl text-[var(--color-text-primary)] pt-1">
+            This Room Is at Capacity
+          </h2>
+          <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">
+            {roomFullInfo?.message || `This room has reached its limit of ${cap} participants.`}
+          </p>
+        </div>
+
+        <div className="pt-2 flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={handleRetryJoin}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#543FE3] hover:bg-[#4330C8] text-white text-xs font-bold transition-all shadow-md cursor-pointer"
+          >
+            Try Again
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="w-full py-2.5 px-4 rounded-xl border border-[var(--color-border)] text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] transition-all cursor-pointer"
+          >
+            Return to Dashboard
+          </button>
+        </div>
       </RoomStatusCard>
     );
   }
@@ -811,11 +887,13 @@ function RoomView() {
             </RoomErrorBoundary>
           </div>
 
-          {/* Always-visible synchronized Pomodoro Timer Pill on room canvas */}
+          {/* Always-visible (hideable) synchronized Pomodoro Timer Pill on room canvas */}
           <LiveTimerOverlayPill
             roomTimer={roomTimer}
             serverOffsetMs={timerServerOffsetMs}
+            isHidden={isTimerOverlayHidden}
             onOpen={() => openToolsTab?.('timer')}
+            onHide={() => timerOverlayKey && setHiddenTimerKey(timerOverlayKey)}
           />
 
           {/* Tool 2: Break-time Pending Doubts Callout Pill */}

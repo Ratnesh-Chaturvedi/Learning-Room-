@@ -4,6 +4,7 @@ import { roomStateManager } from "../state/roomState.manager.ts";
 import { getAuthorizedRoomContext } from "../utils/roomAuth.ts";
 import type {
   AddDoubtPayload,
+  UpvoteDoubtPayload,
   ResolveDoubtPayload,
   DeleteDoubtPayload,
   DoubtItem,
@@ -39,12 +40,29 @@ export const registerDoubtHandlers = (io: Server, socket: Socket): void => {
         avatar: ctx.userAvatar,
       },
       createdAt: new Date().toISOString(),
+      upvoterIds: [],
+      upvoteCount: 0,
+      solutionNote: null,
       resolvedAt: null,
       resolvedBy: null,
     };
 
     roomStateManager.addDoubt(ctx.canonicalId, doubt);
     io.to(ctx.targetRooms).emit("doubt:added", doubt);
+  });
+
+  socket.on("doubt:upvote", (payload: UpvoteDoubtPayload) => {
+    const ctx = getAuthorizedRoomContext(payload?.roomId, socket);
+    if (!ctx || typeof payload?.doubtId !== "string" || !payload.doubtId) return;
+
+    const updated = roomStateManager.toggleUpvoteDoubt(
+      ctx.canonicalId,
+      payload.doubtId,
+      ctx.userId
+    );
+    if (!updated) return;
+
+    io.to(ctx.targetRooms).emit("doubt:updated", updated);
   });
 
   socket.on("doubt:resolve", (payload: ResolveDoubtPayload) => {
@@ -55,7 +73,8 @@ export const registerDoubtHandlers = (io: Server, socket: Socket): void => {
       ctx.canonicalId,
       payload.doubtId,
       { id: ctx.userId, name: ctx.userName },
-      ctx.isHost
+      ctx.isHost,
+      payload.solutionNote
     );
     if (!updated) return;
 

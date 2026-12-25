@@ -26,6 +26,7 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
   const [category, setCategory] = useState('STUDY');
   const [customCategory, setCustomCategory] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
+  const [maxParticipants, setMaxParticipants] = useState(10);
   const [isScheduled, setIsScheduled] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
   const [scheduledEndTime, setScheduledEndTime] = useState('');
@@ -91,6 +92,13 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
     setErrorMessage('');
 
     try {
+      const parsedMax = Number(maxParticipants);
+      if (!Number.isInteger(parsedMax) || parsedMax < 2 || parsedMax > 50) {
+        setErrorMessage('Room capacity must be a whole number between 2 and 50.');
+        setIsLoading(false);
+        return;
+      }
+
       const payload = {
         roomCode: generatedCode,
         title: title.trim(),
@@ -99,6 +107,7 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
         category,
         customCategory: category === 'CUSTOM' ? customCategory.trim() : undefined,
         isPrivate,
+        maxParticipants: parsedMax,
       };
 
       let response;
@@ -411,6 +420,69 @@ export default function RoomModal({ isOpen, onClose, mode = 'create', initialCod
                     />
                   </div>
                 )}
+              </div>
+
+              {/* Room Size / Capacity Limit (Range 2–50, default 10) */}
+              <div className="rounded-2xl border border-[var(--color-border)] p-3.5 bg-[var(--color-surface-secondary)] space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <label
+                      htmlFor="room-max-participants"
+                      className="text-xs font-bold text-[var(--color-text-primary)] block"
+                    >
+                      Max Participants (Room Size)
+                    </label>
+                    <p className="text-[11px] text-[var(--color-text-secondary)]">
+                      {isPrivate
+                        ? 'Requests still reach you; you control who gets admitted.'
+                        : 'Public room enforces this cap strictly so calls stay smooth.'}
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-xl bg-[#543FE3]/15 text-[#543FE3] dark:text-[#B6A8FF] font-mono font-extrabold text-sm tabular-nums shrink-0">
+                    {maxParticipants}
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <input
+                    id="room-max-participants"
+                    type="range"
+                    min={2}
+                    max={50}
+                    step={1}
+                    value={maxParticipants}
+                    onChange={(e) => {
+                      const next = Math.min(50, Math.max(2, Number(e.target.value) || 10));
+                      setMaxParticipants(next);
+                    }}
+                    className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-[#543FE3] bg-gray-200 dark:bg-gray-700"
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[var(--color-text-secondary)]">
+                    <span>Min: 2</span>
+                    <span>Default: 10</span>
+                    <span>Max: 50</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {[2, 4, 8, 10, 25, 50].map((preset) => {
+                    const active = Number(maxParticipants) === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setMaxParticipants(preset)}
+                        className={`flex-1 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#543FE3] text-white'
+                            : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Privacy Toggle (Public vs Private with Host Knock Approval) */}

@@ -1,4 +1,14 @@
-import type { PeerUser, WaitingPeer, ChatMessage, RoomMeta, RoomTimerState, DoubtItem, RoomAttendee } from "../types/socket.types.ts";
+import type {
+  PeerUser,
+  WaitingPeer,
+  ChatMessage,
+  RoomMeta,
+  RoomTimerState,
+  DoubtItem,
+  RoomAttendee,
+  PinnedResource,
+  ScratchpadState,
+} from "../types/socket.types.ts";
 
 // In-memory state manager for live room peer connections, media, knock queue, and chat
 class RoomStateManager {
@@ -19,6 +29,12 @@ class RoomStateManager {
 
   // In-memory room Doubt Board items: canonicalRoomId -> DoubtItem[]
   private roomDoubts: Map<string, DoubtItem[]> = new Map();
+
+  // In-memory pinned links / resources per room: canonicalRoomId -> PinnedResource[]
+  private roomResources: Map<string, PinnedResource[]> = new Map();
+
+  // In-memory shared code scratchpad per room: canonicalRoomId -> ScratchpadState
+  private roomScratchpads: Map<string, ScratchpadState> = new Map();
 
   // Persistent session attendance log: canonicalRoomId -> Map<userId, RoomAttendee>
   private roomAttendance: Map<string, Map<string, RoomAttendee>> = new Map();
@@ -118,6 +134,20 @@ class RoomStateManager {
           this.roomDoubts.set(codeKey, codeDoubts);
         }
 
+        // Bridge pinned resources
+        const codeResources = this.roomResources.get(codeKey);
+        if (codeResources && !this.roomResources.has(meta.id)) {
+          this.roomResources.set(meta.id, codeResources);
+          this.roomResources.set(codeKey, codeResources);
+        }
+
+        // Bridge shared code scratchpad
+        const codeScratchpad = this.roomScratchpads.get(codeKey);
+        if (codeScratchpad && !this.roomScratchpads.has(meta.id)) {
+          this.roomScratchpads.set(meta.id, codeScratchpad);
+          this.roomScratchpads.set(codeKey, codeScratchpad);
+        }
+
         // Bridge session attendance
         const codeAttendance = this.roomAttendance.get(codeKey);
         if (codeAttendance) {
@@ -198,6 +228,12 @@ class RoomStateManager {
     this.roomDoubts.delete(canonicalKey);
     this.roomDoubts.delete(cleanKey);
     this.roomDoubts.delete(cleanKey.toUpperCase());
+    this.roomResources.delete(canonicalKey);
+    this.roomResources.delete(cleanKey);
+    this.roomResources.delete(cleanKey.toUpperCase());
+    this.roomScratchpads.delete(canonicalKey);
+    this.roomScratchpads.delete(cleanKey);
+    this.roomScratchpads.delete(cleanKey.toUpperCase());
 
     if (meta?.roomCode) {
       this.rooms.delete(meta.roomCode);
@@ -206,6 +242,8 @@ class RoomStateManager {
       this.waitingRooms.delete(meta.roomCode.toUpperCase());
       this.roomTimers.delete(meta.roomCode.toUpperCase());
       this.roomDoubts.delete(meta.roomCode.toUpperCase());
+      this.roomResources.delete(meta.roomCode.toUpperCase());
+      this.roomScratchpads.delete(meta.roomCode.toUpperCase());
     }
   }
 
@@ -264,6 +302,93 @@ class RoomStateManager {
     }
 
     return Array.from(roomPeers.values());
+  }
+
+  // Synchronous atomic check-and-admit guard for room capacity (safe under concurrent joins in Node's single-threaded event loop)
+  public tryAdmitPeerAtomically(
+    roomId: string,
+    peer: PeerUser,
+    maxParticipants: number = 10,
+    isHost: boolean = false
+  ):
+    | {
+        admitted: true;
+        existingPeers: PeerUser[];
+        currentCount: number;
+        maxParticipants: number;
+      }
+    | {
+        admitted: false;
+        currentCount: number;
+        maxParticipants: number;
+      } {
+    const safeMax = Math.min(50, Math.max(2, Math.round(maxParticipants || 10)));
+    const key = this.getCanonicalKey(roomId);
+    const meta = this.getRoomMeta(roomId);
+    const altKey = meta?.roomCode ? meta.roomCode.toUpperCase() : undefined;
+
+    if (!this.rooms.has(key)) {
+      this.rooms.set(key, new Map());
+    }
+
+    const roomPeers = this.rooms.get(key)!;
+    const uniqueUserIds = new Set<string>();
+    for (const existingPeer of roomPeers.values()) {
+      uniqueUserIds.add(existingPeer.userId || existingPeer.socketId);
+    }
+
+    const incomingUserKey = peer.userId || peer.socketId;
+    const isAlreadyInRoom =
+      Boolean(peer.userId) &&
+      !peer.userId.startsWith("guest-") &&
+      !peer.userId.startsWith("user-") &&
+      uniqueUserIds.has(peer.userId);
+
+    // Enforce limit strictly for new non-host entrants without removing them from waiting queue
+    if (!isHost && !isAlreadyInRoom && uniqueUserIds.size >= safeMax) {
+      return {
+        admitted: false,
+        currentCount: uniqueUserIds.size,
+        maxParticipants: safeMax,
+      };
+    }
+
+    const existingPeers = Array.from(roomPeers.values());
+
+    // Atomically remove from waiting queue only once admitted
+    this.removeWaitingPeer(key, peer.socketId);
+    if (altKey && altKey !== key) {
+      this.removeWaitingPeer(altKey, peer.socketId);
+    }
+
+    // Clean up any stale/ghost sockets for the same registered user ID
+    if (peer.userId && !peer.userId.startsWith("guest-") && !peer.userId.startsWith("user-")) {
+      for (const [existingSocketId, existingPeer] of roomPeers.entries()) {
+        if (existingPeer.userId === peer.userId && existingSocketId !== peer.socketId) {
+          roomPeers.delete(existingSocketId);
+          this.socketToRoom.delete(existingSocketId);
+        }
+      }
+    }
+
+    roomPeers.set(peer.socketId, peer);
+    this.socketToRoom.set(peer.socketId, key);
+
+    if (altKey && altKey !== key) {
+      this.rooms.set(altKey, roomPeers);
+    }
+    if (meta?.id && meta.id !== key) {
+      this.rooms.set(meta.id, roomPeers);
+    }
+
+    uniqueUserIds.add(incomingUserKey);
+
+    return {
+      admitted: true,
+      existingPeers,
+      currentCount: uniqueUserIds.size,
+      maxParticipants: safeMax,
+    };
   }
 
   // Helper to resolve values stored across canonical ID or roomCode aliases
@@ -590,12 +715,36 @@ class RoomStateManager {
     return doubts ? [...doubts] : [];
   }
 
-  // Toggle doubt resolution status (author or host)
+  // Toggle "Me too" upvote for a doubt item (deduplicated by userId)
+  public toggleUpvoteDoubt(roomId: string, doubtId: string, userId: string): DoubtItem | null {
+    const list = this.getDoubtsList(roomId);
+    if (!list || !userId) return null;
+
+    const item = list.find((d) => d.id === doubtId);
+    if (!item) return null;
+
+    // Doubt creator cannot upvote ("Me too") their own doubt
+    if (item.author.id === userId) return null;
+
+    const upvoterIds = Array.isArray(item.upvoterIds) ? item.upvoterIds : [];
+    const idx = upvoterIds.indexOf(userId);
+    if (idx >= 0) {
+      upvoterIds.splice(idx, 1);
+    } else if (upvoterIds.length < 200) {
+      upvoterIds.push(userId);
+    }
+    item.upvoterIds = upvoterIds;
+    item.upvoteCount = upvoterIds.length;
+    return item;
+  }
+
+  // Toggle doubt resolution status (author or host) with optional solution note
   public toggleResolveDoubt(
     roomId: string,
     doubtId: string,
     actor: { id: string; name: string },
-    isHost: boolean
+    isHost: boolean,
+    solutionNote?: string
   ): DoubtItem | null {
     const list = this.getDoubtsList(roomId);
     if (!list) return null;
@@ -611,13 +760,55 @@ class RoomStateManager {
       item.status = "pending";
       item.resolvedAt = null;
       item.resolvedBy = null;
+      item.solutionNote = null;
     } else {
+      const cleanNote = typeof solutionNote === "string" ? solutionNote.trim().slice(0, 1000) : "";
       item.status = "resolved";
       item.resolvedAt = new Date().toISOString();
       item.resolvedBy = { id: actor.id, name: actor.name };
+      item.solutionNote = cleanNote || null;
     }
 
     return item;
+  }
+
+  // Add a pinned resource link (capped at 30 per room)
+  public addResource(roomId: string, resource: PinnedResource): PinnedResource | null {
+    const list = this.getByRoomAliases(this.roomResources, roomId) || [];
+    if (list.length >= 30) return null;
+    this.setByRoomAliases(this.roomResources, roomId, list);
+    list.unshift(resource);
+    return resource;
+  }
+
+  public getResources(roomId: string): PinnedResource[] {
+    const list = this.getByRoomAliases(this.roomResources, roomId);
+    return list ? [...list] : [];
+  }
+
+  public deleteResource(
+    roomId: string,
+    resourceId: string,
+    actorId: string,
+    isHost: boolean
+  ): boolean {
+    const list = this.getByRoomAliases(this.roomResources, roomId);
+    if (!list) return false;
+    const idx = list.findIndex((r) => r.id === resourceId);
+    if (idx === -1) return false;
+    const item = list[idx]!;
+    if (!isHost && item.addedBy.id !== actorId) return false;
+    list.splice(idx, 1);
+    return true;
+  }
+
+  public getScratchpad(roomId: string): ScratchpadState | undefined {
+    return this.getByRoomAliases(this.roomScratchpads, roomId);
+  }
+
+  public setScratchpad(roomId: string, state: ScratchpadState): void {
+    if (!roomId) return;
+    this.setByRoomAliases(this.roomScratchpads, roomId, state);
   }
 
   // Delete a doubt item (author or host)

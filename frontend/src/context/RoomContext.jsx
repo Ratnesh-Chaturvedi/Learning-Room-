@@ -182,6 +182,10 @@ export function RoomProvider({
   const [isRoomNotFound, setIsRoomNotFound] = useState(false);
   const [notFoundMessage, setNotFoundMessage] = useState("");
 
+  // Room Capacity Full State (atomic server rejection for public rooms)
+  const [isRoomFull, setIsRoomFull] = useState(false);
+  const [roomFullInfo, setRoomFullInfo] = useState(null);
+
   // Private Waiting Room & Knock states
   const [isWaiting, setIsWaiting] = useState(false);
   const [waitingMessage, setWaitingMessage] = useState(
@@ -224,6 +228,16 @@ export function RoomProvider({
 
   // Tool 2: Dedicated Doubt Board State
   const [doubts, setDoubts] = useState([]);
+
+  // Tool 3: Pinned Links / Resources & Shared Code Scratchpad State
+  const [resources, setResources] = useState([]);
+  const [resourceError, setResourceError] = useState("");
+  const [scratchpad, setScratchpad] = useState({
+    language: "javascript",
+    content: "",
+    updatedBy: null,
+    updatedAt: null,
+  });
 
   // Tool 3: Desk Status & Activity Badge State
   const [deskStatus, setDeskStatus] = useState(() => {
@@ -413,6 +427,9 @@ export function RoomProvider({
         roomDetails.creator?.id === currentUser.id)) ||
       (roomMeta && roomMeta.creatorId === currentUser.id)),
   );
+
+  const maxParticipants =
+    roomDetails?.maxParticipants ?? roomMeta?.maxParticipants ?? 10;
 
   // WebRTC Mesh Hook for live camera, microphone streams & screen sharing
   const {
@@ -618,6 +635,8 @@ export function RoomProvider({
     const syncJoinedRoomPeers = (rawPeers) => {
       setIsWaiting(false);
       setIsKicked(false);
+      setIsRoomFull(false);
+      setRoomFullInfo(null);
       setIsJoinedRoom(true);
       const myId = currentUserRef.current?.id;
       const filtered = (rawPeers || []).filter(
@@ -629,6 +648,8 @@ export function RoomProvider({
       }
       socket.emit("timer:get-state", { roomId });
       socket.emit("doubt:get-history", { roomId });
+      socket.emit("resource:get-all", { roomId });
+      socket.emit("scratchpad:get", { roomId });
       if (deskStatusRef.current) {
         socket.emit("user:status_update", {
           roomId,
@@ -839,6 +860,19 @@ export function RoomProvider({
       }
     };
 
+    // Room capacity full (public room atomic admission rejection)
+    const handleRoomFull = (data) => {
+      setIsJoinedRoom(false);
+      setIsRoomFull(true);
+      setRoomFullInfo({
+        currentCount: data?.currentCount ?? 0,
+        maxParticipants: data?.maxParticipants ?? 10,
+        message:
+          data?.message ||
+          `This room has reached its limit of ${data?.maxParticipants ?? 10} participants.`,
+      });
+    };
+
     // Room error
     const handleRoomError = (data) => {
       if (data?.code === "AUTH_REQUIRED") {
@@ -849,6 +883,9 @@ export function RoomProvider({
         return;
       }
       alert(data?.message || "Room error or session expired.");
+      if (data?.code === "ROOM_FULL") {
+        return;
+      }
       navigate("/dashboard");
     };
 
@@ -893,6 +930,34 @@ export function RoomProvider({
     const handleDoubtDeleted = (data) => {
       if (!data?.doubtId) return;
       setDoubts((prev) => prev.filter((item) => item.id !== data.doubtId));
+    };
+
+    // Tool 3: Pinned Links / Resources & Shared Code Scratchpad
+    const handleResourceHistory = (items) => {
+      if (Array.isArray(items)) setResources(items);
+    };
+
+    const handleResourceAdded = (item) => {
+      if (!item?.id) return;
+      setResourceError("");
+      setResources((prev) =>
+        prev.some((r) => r.id === item.id) ? prev : [item, ...prev],
+      );
+    };
+
+    const handleResourceDeleted = (data) => {
+      if (!data?.resourceId) return;
+      setResources((prev) => prev.filter((r) => r.id !== data.resourceId));
+    };
+
+    const handleResourceError = (data) => {
+      setResourceError(data?.message || "Unable to save link.");
+    };
+
+    const handleScratchpadSync = (nextState) => {
+      if (nextState && typeof nextState === "object") {
+        setScratchpad(nextState);
+      }
     };
 
     // Tool 3: Peer Desk Status synchronization
@@ -945,12 +1010,19 @@ export function RoomProvider({
       ["timer:sync", handleTimerSync],
       ["doubt:history", handleDoubtHistory],
       ["doubt:added", handleDoubtAdded],
+      ["doubt:updated", handleDoubtResolved],
       ["doubt:resolved", handleDoubtResolved],
       ["doubt:deleted", handleDoubtDeleted],
+      ["resource:history", handleResourceHistory],
+      ["resource:added", handleResourceAdded],
+      ["resource:deleted", handleResourceDeleted],
+      ["resource:error", handleResourceError],
+      ["scratchpad:sync", handleScratchpadSync],
       ["user:status_update", handlePeerDeskStatus],
       ["goal:celebration", handleGoalCelebration],
       ["goal:high_five", handleGoalHighFive],
       ["room:not-found", handleRoomNotFound],
+      ["room:full", handleRoomFull],
       ["room:meta", handleRoomMeta],
       ["room:kick-success", handleKickSuccess],
       ["room:waiting", handleWaiting],
@@ -1299,6 +1371,16 @@ export function RoomProvider({
     };
   }, [socket, roomId, isJoinedRoom]);
 
+  // Retry joining room (e.g. after room was full)
+  const handleRetryJoin = useCallback(() => {
+    setIsRoomFull(false);
+    setRoomFullInfo(null);
+    if (!socket?.connected) {
+      socket?.connect();
+    }
+    emitWebRtcJoinRoom();
+  }, [socket, emitWebRtcJoinRoom]);
+
   // Tool 2: Doubt Board Actions
   const handleAddDoubt = useCallback(
     (text) => {
@@ -1309,10 +1391,22 @@ export function RoomProvider({
     [socket, roomId],
   );
 
-  const handleResolveDoubt = useCallback(
+  const handleUpvoteDoubt = useCallback(
     (doubtId) => {
       if (!socket || !roomId || !doubtId) return;
-      socket.emit("doubt:resolve", { roomId, doubtId });
+      socket.emit("doubt:upvote", { roomId, doubtId });
+    },
+    [socket, roomId],
+  );
+
+  const handleResolveDoubt = useCallback(
+    (doubtId, solutionNote = "") => {
+      if (!socket || !roomId || !doubtId) return;
+      socket.emit("doubt:resolve", {
+        roomId,
+        doubtId,
+        solutionNote: typeof solutionNote === "string" ? solutionNote : "",
+      });
     },
     [socket, roomId],
   );
@@ -1321,6 +1415,33 @@ export function RoomProvider({
     (doubtId) => {
       if (!socket || !roomId || !doubtId) return;
       socket.emit("doubt:delete", { roomId, doubtId });
+    },
+    [socket, roomId],
+  );
+
+  // Tool 3: Pinned Links & Shared Code Scratchpad Actions
+  const handleAddResource = useCallback(
+    (url, label = "") => {
+      const cleanUrl = typeof url === "string" ? url.trim() : "";
+      if (!socket || !roomId || !cleanUrl) return;
+      setResourceError("");
+      socket.emit("resource:add", { roomId, url: cleanUrl, label });
+    },
+    [socket, roomId],
+  );
+
+  const handleDeleteResource = useCallback(
+    (resourceId) => {
+      if (!socket || !roomId || !resourceId) return;
+      socket.emit("resource:delete", { roomId, resourceId });
+    },
+    [socket, roomId],
+  );
+
+  const handleUpdateScratchpad = useCallback(
+    (patch) => {
+      if (!socket || !roomId || !patch || typeof patch !== "object") return;
+      socket.emit("scratchpad:update", { roomId, ...patch });
     },
     [socket, roomId],
   );
@@ -1384,10 +1505,14 @@ export function RoomProvider({
       copiedLink,
       handleCopyInvite,
       isHost,
+      maxParticipants,
       handleEndRoomForAll,
-      // Room Termination & Existence
+      // Room Termination, Existence & Capacity
       isRoomNotFound,
       notFoundMessage,
+      isRoomFull,
+      roomFullInfo,
+      handleRetryJoin,
       isRoomTerminated,
       terminationInfo,
       // Scheduled Room State
@@ -1452,8 +1577,17 @@ export function RoomProvider({
       doubts,
       pendingDoubtCount,
       handleAddDoubt,
+      handleUpvoteDoubt,
       handleResolveDoubt,
       handleDeleteDoubt,
+      // Tool 3: Pinned Links & Shared Code Scratchpad
+      resources,
+      resourceError,
+      setResourceError,
+      handleAddResource,
+      handleDeleteResource,
+      scratchpad,
+      handleUpdateScratchpad,
       // Tool 3: Desk Status
       deskStatus,
       handleUpdateDeskStatus,
@@ -1476,11 +1610,15 @@ export function RoomProvider({
       copiedLink,
       handleCopyInvite,
       isHost,
+      maxParticipants,
       handleEndRoomForAll,
       isRoomTerminated,
       terminationInfo,
       isRoomNotFound,
       notFoundMessage,
+      isRoomFull,
+      roomFullInfo,
+      handleRetryJoin,
       isRoomScheduled,
       scheduledInfo,
       handleStartScheduledRoomEarly,
@@ -1529,8 +1667,15 @@ export function RoomProvider({
       doubts,
       pendingDoubtCount,
       handleAddDoubt,
+      handleUpvoteDoubt,
       handleResolveDoubt,
       handleDeleteDoubt,
+      resources,
+      resourceError,
+      handleAddResource,
+      handleDeleteResource,
+      scratchpad,
+      handleUpdateScratchpad,
       deskStatus,
       handleUpdateDeskStatus,
       goalToasts,
