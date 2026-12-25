@@ -37,6 +37,7 @@ export class RoomService {
     id: string;
     roomCode: string;
     isPrivate: boolean;
+    maxParticipants?: number | null;
     creatorId?: string | null;
     inviteToken?: string | null;
     status: "ACTIVE" | "SCHEDULED" | "ENDED";
@@ -48,6 +49,7 @@ export class RoomService {
       id: room.id,
       roomCode: room.roomCode,
       isPrivate: room.isPrivate,
+      maxParticipants: room.maxParticipants ?? 10,
       creatorId: room.creatorId,
       inviteToken: room.inviteToken,
       status: room.status,
@@ -162,6 +164,7 @@ export class RoomService {
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
+    maxParticipants?: number;
     status: RoomStatus;
     scheduledAt?: Date;
     scheduledEndTime?: Date;
@@ -170,6 +173,7 @@ export class RoomService {
     const roomCode = await this.generateUniqueRoomCode(params.roomCode);
     const { category, customCategory } = this.resolveCategory(params.category, params.customCategory);
     const isPrivate = Boolean(params.isPrivate);
+    const maxParticipants = Math.min(50, Math.max(2, Math.round(params.maxParticipants ?? 10)));
     const resolvedThumbnail = await this.resolveThumbnail(params.thumbnail);
 
     const room = await prisma.room.create({
@@ -181,6 +185,7 @@ export class RoomService {
         category,
         customCategory,
         isPrivate,
+        maxParticipants,
         inviteToken: isPrivate ? generateInviteToken() : null,
         status: params.status,
         ...(params.scheduledAt !== undefined ? { scheduledAt: params.scheduledAt } : {}),
@@ -206,6 +211,7 @@ export class RoomService {
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
+    maxParticipants?: number;
     scheduledEndTime?: Date;
     tools?: Tool[];
   }) {
@@ -222,6 +228,7 @@ export class RoomService {
     category?: RoomCategory;
     customCategory?: string;
     isPrivate?: boolean;
+    maxParticipants?: number;
     scheduledAt: Date;
     scheduledEndTime?: Date;
     tools?: Tool[];
@@ -565,6 +572,7 @@ export class RoomService {
       category?: RoomCategory;
       customCategory?: string;
       isPrivate?: boolean;
+      maxParticipants?: number;
       scheduledAt?: Date;
       scheduledEndTime?: Date;
       tools?: Tool[];
@@ -585,6 +593,9 @@ export class RoomService {
       ...(updates.title !== undefined && { title: updates.title }),
       ...(updates.description !== undefined && { description: updates.description }),
       ...(resolvedThumbnail !== undefined && { thumbnail: resolvedThumbnail }),
+      ...(updates.maxParticipants !== undefined && {
+        maxParticipants: Math.min(50, Math.max(2, Math.round(updates.maxParticipants))),
+      }),
       ...(updates.scheduledAt !== undefined && { scheduledAt: updates.scheduledAt }),
       ...(updates.scheduledEndTime !== undefined && { scheduledEndTime: updates.scheduledEndTime }),
       ...(updates.tools !== undefined && { tools: updates.tools }),
@@ -613,6 +624,7 @@ export class RoomService {
       include: roomInclude,
     });
 
+    this.cacheRoomMeta(updatedRoom);
     broadcastRoomUpdated(updatedRoom.id, updatedRoom.roomCode, updatedRoom);
 
     return updatedRoom;

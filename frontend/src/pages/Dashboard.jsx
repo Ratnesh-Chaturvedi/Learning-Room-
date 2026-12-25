@@ -74,10 +74,28 @@ export default function Dashboard() {
   const [modalMode, setModalMode] = useState('join'); // 'join' | 'create'
   const [activeRoomCode, setActiveRoomCode] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const searchInputRef = useRef(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('learningroom_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const mainScrollRef = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  const toggleSidebarCollapsed = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('learningroom_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Scroll main content area to top when changing dashboard views
   useEffect(() => {
@@ -97,18 +115,6 @@ export default function Dashboard() {
   };
 
   const activeTab = getActiveTab();
-
-  // Keyboard shortcut Ctrl+K / Cmd+K to focus search bar
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   // Close mobile drawer on Escape key
   useEffect(() => {
@@ -153,7 +159,7 @@ export default function Dashboard() {
     return location.pathname.startsWith(item.path);
   };
 
-  const renderNavList = () => (
+  const renderNavList = (collapsed = false) => (
     <nav className="space-y-1.5">
       {NAV_ITEMS.map((item) => {
         const active = isItemActive(item);
@@ -162,20 +168,30 @@ export default function Dashboard() {
             key={item.name}
             to={item.path}
             onClick={() => setMobileMenuOpen(false)}
-            className={`w-full flex items-center justify-between px-4 py-2.5 rounded-full text-sm font-semibold transition-all duration-150 ${
+            title={collapsed ? item.name : undefined}
+            aria-label={item.name}
+            className={`w-full flex items-center rounded-full text-sm font-semibold transition-all duration-200 ease-in-out ${
+              collapsed ? 'justify-center px-0 py-2.5' : 'justify-between px-4 py-2.5'
+            } ${
               active
                 ? 'bg-[#EAE5FC] dark:bg-[#342D59] text-[#543FE3] dark:text-[#B6A8FF] shadow-xs'
                 : 'text-[#4A4B53] dark:text-[#9B9DA8] hover:bg-[#F2EFE9] dark:hover:bg-[#1E2026] hover:text-[#18191E] dark:hover:text-[#FFFFFF]'
             }`}
           >
-            <div className="flex items-center gap-3">
-              <span className={active ? 'text-[#543FE3] dark:text-[#B6A8FF]' : 'text-[#676872] dark:text-[#888A96]'}>
+            <div className={`flex items-center min-w-0 ${collapsed ? 'justify-center' : 'gap-3'}`}>
+              <span className={`shrink-0 ${active ? 'text-[#543FE3] dark:text-[#B6A8FF]' : 'text-[#676872] dark:text-[#888A96]'}`}>
                 {item.icon}
               </span>
-              <span>{item.name}</span>
+              <span
+                className={`whitespace-nowrap overflow-hidden transition-[opacity,max-width] duration-200 ease-in-out ${
+                  collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'
+                }`}
+              >
+                {item.name}
+              </span>
             </div>
-            {active && (
-              <span className="w-2 h-2 rounded-full bg-[#543FE3] dark:bg-[#B6A8FF]" />
+            {!collapsed && active && (
+              <span className="w-2 h-2 rounded-full bg-[#543FE3] dark:bg-[#B6A8FF] shrink-0" />
             )}
           </Link>
         );
@@ -242,28 +258,73 @@ export default function Dashboard() {
         </aside>
       </div>
 
-      {/* Desktop sidebar */}
-      <aside className="w-56 lg:w-64 flex-shrink-0 border-r border-[#EDE8E1] dark:border-[#26282E] p-5 lg:p-6 flex flex-col justify-between hidden lg:flex h-screen sticky top-0 overflow-y-auto overflow-x-hidden select-none z-30 custom-scrollbar">
-        <div className="space-y-6">
-          {/* Brand logo */}
-          <Link
-            to="/dashboard"
-            className="flex items-center gap-2.5 cursor-pointer group"
-            title="Dashboard Home"
-          >
-            <img
-              src={learningRoomLogo}
-              alt="Learning Room Logo"
-              className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 group-hover:scale-105 transition-transform drop-shadow-2xs"
-            />
-            <div className="font-heading font-extrabold text-[17px] leading-[1.08] tracking-tight text-[#17181C] dark:text-[#F3F4F6]">
-              Learning<br />Room<span className="text-[#543FE3]">.</span>
-            </div>
-          </Link>
+      {/* Desktop collapsible sidebar */}
+      <div className="relative hidden lg:flex flex-shrink-0 h-screen sticky top-0 z-30 group/sidebar">
+        <aside
+          className={`border-r border-[#EDE8E1] dark:border-[#26282E] flex flex-col justify-between h-full overflow-y-auto overflow-x-hidden select-none custom-scrollbar transition-[width,padding] duration-300 ease-in-out ${
+            isSidebarCollapsed ? 'w-[76px] px-3 py-5' : 'w-60 px-5 py-6'
+          }`}
+        >
+          <div className="space-y-6">
+            {/* Brand logo */}
+            <Link
+              to="/dashboard"
+              className={`flex items-center cursor-pointer group ${
+                isSidebarCollapsed ? 'justify-center' : 'gap-2.5 px-1'
+              }`}
+              title="Dashboard Home"
+            >
+              <img
+                src={learningRoomLogo}
+                alt="Learning Room Logo"
+                className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 group-hover:scale-105 transition-transform drop-shadow-2xs"
+              />
+              <div
+                className={`font-heading font-extrabold text-[17px] leading-[1.08] tracking-tight text-[#17181C] dark:text-[#F3F4F6] whitespace-nowrap overflow-hidden transition-[opacity,max-width] duration-200 ease-in-out ${
+                  isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'
+                }`}
+              >
+                Learning<br />Room<span className="text-[#543FE3]">.</span>
+              </div>
+            </Link>
 
-          {renderNavList()}
+            {renderNavList(isSidebarCollapsed)}
+          </div>
+        </aside>
+
+        {/* Subtle right-boundary hover rail highlighting the collapse edge */}
+        <div
+          onClick={toggleSidebarCollapsed}
+          aria-hidden="true"
+          className="absolute inset-y-0 -right-2 w-4 cursor-pointer flex items-center justify-center group-hover/sidebar:bg-[#543FE3]/5 transition-colors duration-200"
+        >
+          <div className="h-full w-px bg-transparent group-hover/sidebar:bg-[#543FE3]/40 transition-colors duration-200" />
         </div>
-      </aside>
+
+        {/* Floating Collapse / Expand Arrow Button on Sidebar Right Boundary */}
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          aria-expanded={!isSidebarCollapsed}
+          aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="absolute -right-3.5 top-1/2 -translate-y-1/2 z-40 w-7 h-7 rounded-full bg-white dark:bg-[#1E2026] border border-[#DDD7CE] dark:border-[#343742] shadow-md flex items-center justify-center text-[#4A4B53] dark:text-[#D5D6DD] hover:text-[#543FE3] dark:hover:text-[#B6A8FF] hover:border-[#543FE3] hover:scale-105 opacity-0 group-hover/sidebar:opacity-100 focus-visible:opacity-100 transition-all duration-200 cursor-pointer"
+        >
+          <svg
+            className={`w-3.5 h-3.5 transition-transform duration-300 ease-in-out ${
+              isSidebarCollapsed ? 'rotate-180' : ''
+            }`}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+      </div>
 
       {/* Main scrollable content */}
       <div
@@ -273,7 +334,7 @@ export default function Dashboard() {
         className="flex-1 flex flex-col h-screen overflow-y-auto overflow-x-hidden min-w-0 relative custom-scrollbar overscroll-contain"
       >
         {/* Sticky top navbar */}
-        <header className="px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3 sm:gap-4 border-b border-[#EDE8E1] dark:border-[#26282E]/50 sticky top-0 bg-[#FAF8F5]/90 dark:bg-[#121316]/90 backdrop-blur-md z-30 flex-shrink-0">
+        <header className="px-5 sm:px-6 py-3.5 flex items-center justify-between lg:justify-end gap-3 sm:gap-4 border-b border-[#EDE8E1] dark:border-[#26282E]/50 sticky top-0 bg-[#FAF8F5]/90 dark:bg-[#121316]/90 backdrop-blur-md z-30 flex-shrink-0">
           {/* Mobile Menu Hamburger */}
           <button
             type="button"
@@ -287,25 +348,6 @@ export default function Dashboard() {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-
-          {/* Search Input Bar with Ctrl+K shortcut */}
-          <div className="flex-1 max-w-md relative">
-            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-            </div>
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Search rooms, topics, or members..."
-              className="w-full pl-10 pr-12 py-2 rounded-full bg-[#EAE6DF] dark:bg-[#1E2026] text-base sm:text-sm text-[#18191E] dark:text-[#FFFFFF] placeholder-gray-500 dark:placeholder-gray-400 border border-transparent focus:border-[#543FE3] focus:bg-white dark:focus:bg-[#18191E] focus:outline-none transition-all"
-            />
-            <span className="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-gray-400 bg-white/70 dark:bg-gray-800 px-1.5 py-0.5 rounded border border-gray-300 dark:border-gray-700">
-              ⌘K
-            </span>
-          </div>
 
           {/* Right Header Controls: Theme Toggle, User Avatar */}
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">

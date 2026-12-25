@@ -8,6 +8,7 @@ import { registerTimerHandlers } from "./handlers/timer.handler.ts";
 import { registerDoubtHandlers } from "./handlers/doubt.handler.ts";
 import { registerPresenceHandlers } from "./handlers/presence.handler.ts";
 import { registerGoalHandlers } from "./handlers/goal.handler.ts";
+import { registerResourceHandlers } from "./handlers/resources.handler.ts";
 import { roomStateManager } from "./state/roomState.manager.ts";
 import {
   setSocketServerInstance,
@@ -45,6 +46,7 @@ export const initSocketServer = (io: Server): void => {
     registerDoubtHandlers(io, socket);
     registerPresenceHandlers(io, socket);
     registerGoalHandlers(io, socket);
+    registerResourceHandlers(io, socket);
 
     // Global disconnect handling (network drop, tab close, navigation)
     socket.on("disconnect", (reason) => {

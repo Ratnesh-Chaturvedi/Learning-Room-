@@ -301,6 +301,8 @@ export default function HomeView({
                 recentRooms.slice(0, 3).map((r) => {
                   const total = r.participantCount ?? r.participants?.length ?? 0;
                   const live = r.status === 'ENDED' ? 0 : r.liveParticipantsCount ?? 0;
+                  const maxCap = r.maxParticipants ?? 10;
+                  const isFull = !r.isPrivate && r.status !== 'ENDED' && live >= maxCap;
                   const isEnded = r.status === 'ENDED';
                   const isScheduled = r.status === 'SCHEDULED';
                   return (
@@ -339,14 +341,18 @@ export default function HomeView({
                             {isEnded
                               ? `${total} joined`
                               : live > 0
-                              ? `${live} online`
-                              : `${total} user${total === 1 ? '' : 's'}`}
+                              ? `${live}/${maxCap} online`
+                              : `${total} user${total === 1 ? '' : 's'} • max ${maxCap}`}
                           </span>
                         </div>
                       </div>
                       {isEnded ? (
                         <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 shrink-0">
                           Ended
+                        </span>
+                      ) : isFull ? (
+                        <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                          Full
                         </span>
                       ) : (
                         <span className="text-xs font-semibold text-[#543FE3] shrink-0">

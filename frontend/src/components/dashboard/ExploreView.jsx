@@ -221,6 +221,7 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
               const participantsList = Array.isArray(room.participants) ? room.participants : [];
               const totalJoined = room.participantCount ?? participantsList.length;
               const liveCount = room.status === 'ENDED' ? 0 : room.liveParticipantsCount ?? 0;
+              const maxCap = room.maxParticipants ?? 10;
               const isEnded = room.status === 'ENDED';
               const isScheduled = room.status === 'SCHEDULED';
               return (
@@ -266,8 +267,8 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
                       {isEnded
                         ? `${totalJoined} joined`
                         : liveCount > 0
-                        ? `${liveCount} online • ${totalJoined} joined`
-                        : `${totalJoined} user${totalJoined === 1 ? '' : 's'}`}
+                        ? `${liveCount}/${maxCap} online`
+                        : `0/${maxCap} online`}
                     </span>
                   </div>
 
@@ -304,6 +305,10 @@ export default function ExploreView({ onOpenRoom, onOpenCreateRoom }) {
                       {isEnded ? (
                         <span className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 shrink-0">
                           Ended
+                        </span>
+                      ) : !room.isPrivate && liveCount >= maxCap ? (
+                        <span className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                          Full
                         </span>
                       ) : (
                         <button

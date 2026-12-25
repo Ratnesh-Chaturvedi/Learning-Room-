@@ -59,12 +59,35 @@ function admitPeerToRoom(params: {
   canonicalCode: string;
   peer: PeerUser;
   isHost: boolean;
+  maxParticipants: number;
   isKnockApproval?: boolean;
-}): void {
-  const { targetSocket, requestedRoomId, canonicalId, canonicalCode, peer, isHost, isKnockApproval } = params;
-  const existingPeers = roomStateManager.getRoomPeers(canonicalId);
+}): { admitted: boolean; currentCount: number; maxParticipants: number } {
+  const {
+    targetSocket,
+    requestedRoomId,
+    canonicalId,
+    canonicalCode,
+    peer,
+    isHost,
+    maxParticipants,
+    isKnockApproval,
+  } = params;
 
-  roomStateManager.addPeer(canonicalId, peer);
+  const admission = roomStateManager.tryAdmitPeerAtomically(
+    canonicalId,
+    peer,
+    maxParticipants,
+    isHost
+  );
+  if (!admission.admitted) {
+    return {
+      admitted: false,
+      currentCount: admission.currentCount,
+      maxParticipants: admission.maxParticipants,
+    };
+  }
+
+  const existingPeers = admission.existingPeers;
   roomStateManager.recordAttendance(canonicalId, {
     userId: peer.userId,
     name: peer.name,
@@ -106,6 +129,11 @@ function admitPeerToRoom(params: {
   });
   targetSocket.emit("chat:history", roomStateManager.getChatHistory(canonicalId));
   targetSocket.emit("doubt:history", roomStateManager.getDoubts(canonicalId));
+  targetSocket.emit("resource:history", roomStateManager.getResources(canonicalId));
+  const currentScratchpad = roomStateManager.getScratchpad(canonicalId);
+  if (currentScratchpad) {
+    targetSocket.emit("scratchpad:sync", currentScratchpad);
+  }
 
   const currentTimer = roomStateManager.getRoomTimer(canonicalId);
   if (currentTimer) {
@@ -116,8 +144,13 @@ function admitPeerToRoom(params: {
 
   const label = isKnockApproval ? `[Knock Queue] Host approved` : `[WebRTC] Peer`;
   console.log(
-    `${label} ${peer.name} (${targetSocket.id}) admitted to room ${canonicalCode} (${canonicalId}). Total: ${existingPeers.length + 1}`
+    `${label} ${peer.name} (${targetSocket.id}) admitted to room ${canonicalCode} (${canonicalId}). Total: ${admission.currentCount}/${admission.maxParticipants}`
   );
+  return {
+    admitted: true,
+    currentCount: admission.currentCount,
+    maxParticipants: admission.maxParticipants,
+  };
 }
 
 function isSenderBannedInRoom(socket: Socket): { roomId?: string; banned: boolean } {
@@ -204,12 +237,14 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     let isAlreadyParticipant = false;
     let hasValidInvite = false;
     let hostCreatorId: string | null = null;
+    let maxParticipants = 10;
     let canonicalId: string = cachedMeta?.id || roomId.trim();
     let canonicalCode: string = cachedMeta?.roomCode || roomId.trim().toUpperCase();
 
     if (cachedMeta) {
       hostCreatorId = cachedMeta.creatorId || null;
       isPrivate = cachedMeta.isPrivate;
+      maxParticipants = cachedMeta.maxParticipants ?? 10;
       isHost = cachedMeta.creatorId === userId;
       isAlreadyParticipant = Boolean(
         userId &&
@@ -285,6 +320,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
         canonicalCode = room.roomCode.toUpperCase();
         hostCreatorId = room.creatorId;
         isPrivate = room.isPrivate;
+        maxParticipants = room.maxParticipants ?? 10;
         isHost = room.creatorId === userId;
         isAlreadyParticipant = room.participants.some((p: { id: string }) => p.id === userId);
         hasValidInvite = Boolean(room.inviteToken && inviteToken && room.inviteToken === inviteToken);
@@ -304,6 +340,7 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
           id: room.id,
           roomCode: room.roomCode,
           isPrivate: room.isPrivate,
+          maxParticipants,
           creatorId: room.creatorId,
           inviteToken: room.inviteToken,
           status: room.status,
@@ -384,17 +421,18 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
       return;
     }
 
-    // Direct join flow
+    // Direct join flow with synchronous atomic capacity check for public rooms
     const cleanDeskStatus =
       typeof initialMediaState?.deskStatus === "string"
         ? initialMediaState.deskStatus.trim().slice(0, 48)
         : "";
-    admitPeerToRoom({
+    const admission = admitPeerToRoom({
       targetSocket: socket,
       requestedRoomId: roomId,
       canonicalId,
       canonicalCode,
       isHost,
+      maxParticipants,
       peer: {
         socketId: socket.id,
         userId,
@@ -407,9 +445,21 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
         joinedAt: new Date().toISOString(),
       },
     });
+
+    if (!admission.admitted) {
+      socket.emit("room:full", {
+        roomId: canonicalCode,
+        currentCount: admission.currentCount,
+        maxParticipants: admission.maxParticipants,
+        message: `This room has reached its limit of ${admission.maxParticipants} participants.`,
+      });
+      console.log(
+        `[Capacity] Rejected ${name} (${socket.id}) from full room ${canonicalCode} (${admission.currentCount}/${admission.maxParticipants})`
+      );
+    }
   });
 
-  // Approve knock request
+  // Approve knock request (private room host explicitly controls admission; keeps waiter queued if full)
   socket.on("room:approve-knock", async (payload: KnockDecisionPayload) => {
     const { roomId, targetSocketId } = payload;
     if (!roomId || !targetSocketId) return;
@@ -417,21 +467,34 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
     const canonicalId = roomStateManager.getCanonicalKey(roomId);
     const meta = roomStateManager.getRoomMeta(canonicalId);
     const canonicalCode = meta?.roomCode || canonicalId;
+    const senderUserId = socket.data?.userId || socket.data?.user?.id;
+    const isSenderHost = Boolean(
+      socket.data?.isHost || (meta?.creatorId && senderUserId && meta.creatorId === senderUserId)
+    );
+    if (!isSenderHost) {
+      socket.emit("room:error", { message: "Only the room host can admit participants." });
+      return;
+    }
 
-    const waitingPeer = roomStateManager.removeWaitingPeer(canonicalId, targetSocketId);
+    const waitingPeer = roomStateManager
+      .getWaitingPeers(canonicalId)
+      .find((p) => p.socketId === targetSocketId);
     if (!waitingPeer) return;
 
     const targetSocket = io.sockets.sockets.get(targetSocketId);
-    if (!targetSocket) return;
+    if (!targetSocket) {
+      roomStateManager.removeWaitingPeer(canonicalId, targetSocketId);
+      return;
+    }
 
-    roomStateManager.unbanUser(canonicalId, waitingPeer.userId, targetSocketId);
-
-    admitPeerToRoom({
+    const maxParticipants = meta?.maxParticipants ?? 10;
+    const admission = admitPeerToRoom({
       targetSocket,
       requestedRoomId: roomId,
       canonicalId,
       canonicalCode,
       isHost: false,
+      maxParticipants,
       isKnockApproval: true,
       peer: {
         socketId: waitingPeer.socketId,
@@ -445,6 +508,16 @@ export const registerWebRtcHandlers = (io: Server, socket: Socket) => {
         joinedAt: new Date().toISOString(),
       },
     });
+
+    if (!admission.admitted) {
+      socket.emit("room:error", {
+        code: "ROOM_FULL",
+        message: `Room is full (${admission.currentCount}/${admission.maxParticipants}). Remove a participant first to admit ${waitingPeer.name}.`,
+      });
+      return;
+    }
+
+    roomStateManager.unbanUser(canonicalId, waitingPeer.userId, targetSocketId);
   });
 
   // Deny knock request

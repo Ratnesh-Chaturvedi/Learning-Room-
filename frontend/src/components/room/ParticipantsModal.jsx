@@ -14,6 +14,7 @@ export default function ParticipantsModal() {
     currentUser,
     roomDetails,
     isHost,
+    maxParticipants = 10,
     handleKickPeer,
     handleMutePeer,
     handleMuteAll,
@@ -67,8 +68,10 @@ export default function ParticipantsModal() {
             <div>
               <h3 className="font-heading font-extrabold text-sm text-[var(--color-text-primary)] flex items-center gap-2">
                 <span>Room Members</span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#543FE3] text-white">
-                  {totalMembers}
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold text-white ${
+                  totalMembers >= maxParticipants ? 'bg-amber-600' : 'bg-[#543FE3]'
+                }`}>
+                  {totalMembers}/{maxParticipants}
                 </span>
               </h3>
               <p className="text-[11px] text-[var(--color-text-secondary)]">
